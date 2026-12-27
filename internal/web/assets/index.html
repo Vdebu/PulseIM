@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111b21">
+  <title>PulseIM · 即时通讯</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main id="auth" class="auth">
+    <div class="auth-visual">
+      <div class="brand"><span class="brand-mark">P</span><span>PulseIM</span></div>
+      <div class="auth-head"><span class="eyebrow">实时通讯</span><h1>连接此刻，<br>畅所欲言。</h1><p>在线交流、私人对话与团队频道。</p></div>
+      <div class="visual-rings" aria-hidden="true"><span></span><span></span><span></span><span></span><div class="visual-core">P</div></div>
+    </div>
+    <div class="auth-content">
+      <form id="login-form" class="auth-form">
+        <h2 id="auth-title">欢迎回来</h2>
+        <p id="auth-subtitle">登录你的 PulseIM 账户</p>
+        <label for="username">用户名</label>
+        <input id="username" name="username" placeholder="your_username" minlength="3" maxlength="24" autocomplete="username" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="72" placeholder="至少 8 个字符" required>
+        <button class="primary" id="auth-submit" type="submit">登录</button>
+        <p role="alert" id="auth-error" class="error"></p>
+        <div class="auth-switch"><span id="auth-question">还没有账户？</span><button id="auth-toggle" class="text-button" type="button">创建账户</button></div>
+      </form>
+    </div>
+  </main>
+  <main id="workspace" class="workspace" hidden>
+    <aside class="sidebar" aria-label="会话列表">
+      <div class="sidebar-brand"><div class="brand"><span class="brand-mark">P</span><span>PulseIM</span></div><button class="icon-button" id="new-channel" title="创建频道" aria-label="创建频道">＋</button></div>
+      <div class="search-wrap"><span aria-hidden="true">⌕</span><input id="search" placeholder="搜索会话" aria-label="搜索会话"></div>
+      <div class="room-nav">
+        <div class="section-title">频道 <span id="channel-count"></span></div>
+        <nav id="channels"></nav>
+        <div class="section-title direct-title">私聊 <span id="direct-count"></span></div>
+        <nav id="directs"></nav>
+      </div>
+      <div class="profile"><div id="my-avatar" class="avatar"></div><div class="profile-copy"><strong id="my-name"></strong><small><span class="status-dot" id="connection-dot"></span><span id="connection">连接中</span></small></div><button id="logout" class="icon-button" title="退出登录" aria-label="退出登录">↪</button></div>
+    </aside>
+    <section class="conversation" aria-label="当前会话">
+      <header class="chat-header"><button id="mobile-nav" class="icon-button mobile-only" aria-label="打开会话列表">☰</button><div class="room-icon" id="room-icon">#</div><div><h2 id="room-title">选择会话</h2><p id="room-subtitle">在侧栏中选择一个频道</p></div><button class="icon-button mobile-only" id="mobile-contacts" aria-label="打开联系人">♙</button></header>
+      <div class="history" id="history"><div id="history-inner"><div class="empty"><div class="empty-glyph">✳</div><h3>开始一段对话</h3><p>选择频道或联系人，实时交流。</p></div></div></div>
+      <div class="composer-area">
+        <p id="send-error" class="error" role="alert"></p>
+        <form id="composer" class="composer">
+          <textarea id="message-input" rows="2" maxlength="2000" placeholder="输入消息..." aria-label="消息内容" disabled></textarea>
+          <div class="composer-actions"><span>Enter 发送 · Shift + Enter 换行</span><button id="send" class="primary send-button" type="submit" disabled>发送 <span aria-hidden="true">↗</span></button></div>
+        </form>
+      </div>
+    </section>
+    <aside id="contacts-panel" class="contacts-panel" aria-label="联系人">
+      <header><div><h2>联系人</h2><p>开始私聊</p></div><button id="refresh-users" class="icon-button" title="刷新联系人" aria-label="刷新联系人">↻</button></header>
+      <div id="contacts" class="contacts-list"></div>
+      <div class="contacts-footer"><span class="status-dot"></span> 私聊仅对参与者可见</div>
+    </aside>
+  </main>
+  <dialog id="channel-dialog">
+    <form id="channel-form">
+      <h2>创建频道</h2><p>新频道将对所有已登录用户开放。</p>
+      <label for="channel-name">频道名称</label><input id="channel-name" maxlength="40" required placeholder="例如：backend-dev">
+      <p class="error" id="channel-error" role="alert"></p>
+      <div class="dialog-actions"><button type="button" class="secondary" id="cancel-channel">取消</button><button type="submit" class="primary">创建</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

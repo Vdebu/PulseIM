@@ -1,0 +1,55 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Vdebu/PulseIM/internal/chat"
+	"github.com/Vdebu/PulseIM/internal/web"
+)
+
+func main() {
+	addr := os.Getenv("PULSE_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	var store chat.Store
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		db, err := chat.OpenPostgres(ctx, dsn)
+		cancel()
+		if err != nil {
+			slog.Error("postgres unavailable", "error", err)
+			os.Exit(1)
+		}
+		defer db.Close()
+		store = db
+		slog.Info("using PostgreSQL")
+	} else {
+		store = chat.NewMemoryStore()
+		slog.Warn("demo memory mode; data is lost on restart")
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", chat.NewServer(store).Handler())
+	mux.Handle("/", web.Handler())
+	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}()
+	slog.Info("PulseIM listening", "address", addr)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		slog.Error("server failed", "error", err)
+		os.Exit(1)
+	}
+}

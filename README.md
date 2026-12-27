@@ -1,3 +1,89 @@
 # PulseIM
 
-Initial connector synchronization. The original local main history is preserved separately for native Git push.
+面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
+
+## 当前阶段：V0.1 单实例 IM
+
+- 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
+- 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
+- WebSocket 实时推送，HTTP 持久化发送与确认
+- 基于客户端消息 ID 的幂等发送、游标分页历史
+- 有界客户端发送缓冲区、Ping/Pong、断线重连
+- 内嵌响应式前端，无需额外 Node 构建
+- 内存存储（快速演示）及 PostgreSQL 存储（持久化）
+
+## 快速体验（Windows / Linux）
+
+需要 Go 1.23.4 或兼容版本。
+
+```powershell
+go mod download
+go run ./cmd/pulseim
+```
+
+打开 http://127.0.0.1:8080 。注册一个账户，再用无痕浏览窗口注册另一个账户，即可测试频道、私聊以及实时接收。默认内存模式关闭进程后不会保留数据。
+
+## PostgreSQL 运行方式
+
+安装并启动 Docker 后：
+
+```powershell
+docker compose up --build
+```
+
+同样打开 http://127.0.0.1:8080 。数据库端口 5433 仅绑定本机，数据保存到 Docker volume。
+如只需要数据库容器：
+
+```powershell
+docker compose up -d postgres
+$env:DATABASE_URL="postgres://pulseim:pulseim_dev_only@127.0.0.1:5433/pulseim?sslmode=disable"
+go run ./cmd/pulseim
+```
+
+上述密码仅用于本机开发，严禁复用到公网部署。默认监听 127.0.0.1:8080，可使用 PULSE_ADDR 修改地址。首次连接 PostgreSQL 会初始化基础数据表与公开频道。
+
+## 测试
+
+```powershell
+go test ./...
+go vet ./...
+```
+
+测试覆盖真正的 HTTP/WebSocket 客户端、两用户互发、第三方私聊隔离、幂等重试、游标分页以及慢客户端隔离。配置 TEST_DATABASE_URL 可以在专用测试数据库上运行同一套集成测试及真实 PostgreSQL 并发私聊/消息幂等测试（会写入测试数据，不会清空数据库）。GitHub Actions 使用独立 PostgreSQL 服务执行集成验证。
+
+## 项目结构
+
+```
+cmd/pulseim/             服务启动、配置、资源生命周期
+internal/chat/           HTTP API、Hub、Store、认证及测试
+  schema.sql             PostgreSQL 表与索引
+internal/web/            embed 前端资源与静态 HTTP 服务
+docs/                    架构取舍、迭代和学习路线
+.github/workflows/       自动化测试
+```
+
+## 业务与技术演进
+
+1. V0.1：单进程、可靠的基础消息流（当前）。
+2. V0.2：持久化会话/设备、在线状态、已读游标、可重复负载测试。
+3. V0.3：RabbitMQ 与 transactional outbox；ACK、NACK、重试、死信、消费者幂等与故障恢复。
+4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
+5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
+6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
+
+V0.1 的 WebSocket 推送尚非可靠消息队列：进程在持久化后、实时推送前宕机时，依靠历史记录恢复；跨实例推送、自动补齐任意长断线窗口、可靠投递、已读状态、限流及生产安全配置尚未实现。不要将本阶段作为公网生产环境使用。
+
+详细设计与 API 见 [docs/architecture.md](docs/architecture.md)。
+
+## 学习档案（建议从这里开始）
+
+这不是单纯的功能清单。每个阶段都会记录真实开发过程、难点、失败路径、设计取舍与验证结果，便于独立理解代码和准备复试。
+
+| 文档 | 阅读目的 |
+| --- | --- |
+| [学习导览](docs/learning/README.md) | 学习路线与各阶段完成标准 |
+| [V0.1 关键流程与难点](docs/learning/v0.1-walkthrough.md) | 从发送一条消息追到数据库和 WebSocket；重点理解并发、幂等及权限 |
+| [V0.1 动手实验与排障](docs/learning/v0.1-labs.md) | 亲手复现正常流程、重试、慢消费者和并发边界 |
+| [开发日志](docs/development-log.md) | 按时间记录真实问题、修复、测试状态和待办 |
+| [ADR 001：HTTP 写入 + WebSocket 推送](docs/decisions/0001-http-write-websocket-delivery.md) | 了解协议取舍 |
+| [ADR 002：单体先行，Outbox/MQ 后置](docs/decisions/0002-modular-monolith-first.md) | 了解架构演进依据 |
