@@ -77,3 +77,5 @@
 - `npm run build`（vue-tsc strict + Vite）通过；Go vet/build 通过；用真实编译后的应用访问首页返回 200 并确认嵌入 Vue 构建资源。Chrome headless + Playwright E2E 通过（一个场景，浏览器测试约 11.6s），覆盖注册/两个独立账号私聊、实时消息、刷新恢复、多窗口在线与退出。查询测试库确认最终两条消息在同一 direct room（该次 ID 141）。测试进程使用临时端口，结束后停止。
 - 学习记录：[V0.2 在线状态与 Vue 前端](learning/v0.2-presence.md)。下一步：持久化 Session、已读游标、设计可重复网络负载实验；然后进入 RabbitMQ + Outbox。未完成跨节点、持久化已读、网络故障注入、容量验证；Vite 开发代理及 Docker 镜像需继续环境验收。
 - 最终提交前：引入固定版本 Prettier 及 CI 格式检查，格式检查、重新构建和 Chrome E2E 再次通过（1 场景，11.9s）；最终 Go 严格测试九项再次全部通过、go vet 通过。
+- 远端验证：[GitHub Actions CI #52139881755](https://github.com/Vdebu/PulseIM/actions/runs/52139881755) 完整 success；Ubuntu + PostgreSQL 16，npm ci、Prettier、vue-tsc/Vite build、Go vet、race 集成测试、Go build、Chromium 安装和 Browser E2E 及清理全部成功。测试源对应远端 49781b3d2d0c84e8599186b7b346875c91012090、本地 1a57c3765f922c478b0059b9b80474348e7ade48，公共 Git tree 3e51efe0d7ef4b41884bd6521303806145e38510。
+- 阶段同步：V0.1 本地 2471347 对应远端 6c0015b，V0.2 本地 1a57c37 对应远端 49781b3。原生 Git 连接仍遇到 Schannel SEC_E_NO_CREDENTIALS；按既有流程更新 master 快照、核对本地与远端 tree SHA，未 force push，未覆盖其他历史。凭据、node_modules、构建产物、浏览器测试报告均未提交。
