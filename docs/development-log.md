@@ -56,3 +56,13 @@
 - [V0.1 实验](learning/v0.1-labs.md)
 - [ADR 001](decisions/0001-http-write-websocket-delivery.md)
 - [ADR 002](decisions/0002-modular-monolith-first.md)
+
+## 2026-12-28 — V0.1 本机 PostgreSQL 验收
+
+- 使用本机 PostgreSQL 17.4（127.0.0.1:5432），创建独立开发库 `pulseim` 与测试库 `pulseim_test`。各自拥有独立 LOGIN 角色（`pulseim_dev`、`pulseim_test`），验证无 SUPERUSER、CREATEDB、CREATEROLE，撤销这两个新库的 PUBLIC 默认访问权限；未修改旧库或管理员密码。
+- 随机生成的 DSN 保存在 Git 忽略的 `.env.local`，不在日志中打印。新增 Windows PowerShell 启动/测试脚本 `scripts/local.ps1`。脚本按模式加载单个 DSN，测试模式强制 PostgreSQL 集成测试；不能用它替代生产机密管理或租户隔离。
+- 实际卡点：默认 Go 构建缓存（用户 AppData）被工作区权限限制，首次运行测试报 Access is denied。仅当前进程设置 `$env:GOCACHE = Join-Path $env:TEMP 'pulseim-go-cache'` 后恢复，不修改系统权限。
+- 本机 PG17 严格测试：`go test -v -count=1 ./...`，设置 `PULSE_REQUIRE_POSTGRES_TESTS=1` 和专用测试 DSN。五项测试均 PASS，无 SKIP；`go vet ./...`、`go build -o bin/pulseim.exe ./cmd/pulseim` 同样通过；随后通过新增脚本再次执行五项测试通过。
+- 实际进程恢复实验：使用测试库启动编译后的进程、注册两个新测试用户、创建私聊并发送消息（该次消息 ID 18），接收方查询历史确认成功。停止进程并重新启动，旧 Cookie 返回 HTTP 401，重新登录后取回相同 ID 和内容的消息。证明消息落库独立于进程，但会话仍是内存状态。该测试使用临时端口，结束后关闭测试进程，不写入开发库聊天数据。
+- 用开发库启动真实进程，schema 初始化成功，`/api/health` 返回 ok；结束后关闭进程。现在本机开发库可通过 pgAdmin 查看表结构。自动化测试使用独立测试库，保留合成测试记录。
+- V0.1 本机验收完成。还未实际测量长连接容量和端到端延迟，也没有验证跨实例、已读持久化或消息队列可靠性。后续从 V0.2 的在线状态入手。

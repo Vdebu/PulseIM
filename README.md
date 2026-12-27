@@ -25,6 +25,27 @@ go run ./cmd/pulseim
 
 ## PostgreSQL 运行方式
 
+### Windows 本机 PostgreSQL（无需 Docker）
+
+创建独立开发库与测试库，分别配置具有各自建表权限的非超级用户。当前开发机已创建 `pulseim`（`pulseim_dev`）及 `pulseim_test`（`pulseim_test`）。密码随机生成，保存在本地、Git 忽略的 `.env.local`，不要提交或分享。其他机器自行创建对应角色及数据库后，在 `.env.local` 中以 URL 编码的凭据填写：
+
+```dotenv
+DATABASE_URL=postgres://pulseim_dev:YOUR_DEV_PASSWORD@127.0.0.1:5432/pulseim?sslmode=disable
+TEST_DATABASE_URL=postgres://pulseim_test:YOUR_TEST_PASSWORD@127.0.0.1:5432/pulseim_test?sslmode=disable
+```
+
+在项目根目录的 PowerShell 中：
+
+```powershell
+.\scripts\local.ps1 -Mode Run
+# 另一个终端：只使用专用测试库，缺少 DSN 直接失败
+.\scripts\local.ps1 -Mode Test
+```
+
+打开 http://127.0.0.1:8080，可设置 `$env:PULSE_ADDR = "127.0.0.1:8081"` 使用其他端口。pgAdmin 可连接本机 5432 查看 `pulseim` 的 Schemas → public → Tables；测试库含自动测试产生的合成数据。两库独立，不使用旧项目数据库。
+
+### Docker
+
 安装并启动 Docker 后：
 
 ```powershell
