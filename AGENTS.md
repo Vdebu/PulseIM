@@ -9,4 +9,5 @@
 - 每次完成一个可运行的阶段/用户要求的功能，更新 README 或 docs，执行 gofmt、go vet、go test；能运行 PostgreSQL 测试时同时运行。
 - 每次阶段性交付都检查 git diff/status，提交清晰、独立的 commit，然后 push 至用户授权的 GitHub origin。不得提交 .env、令牌、真实密码、构建产物或用户本地数据。
 - 若 GitHub 未授权、push 失败、远程状态冲突，应保留本地修改，告知用户真实情况；不要强制 push 或覆盖用户的提交。
+- 若原生 Git 传输不可用而已授权的 GitHub 连接器可用，沿开发日志中记录的专用远程快照分支同步（当前为 master）；提交前核验该分支预期 head，比较远程/本地 Git tree SHA，禁止 force push。明确区分“文件树同步”与“原始 Git 提交历史推送”；本地 main 不与无共同历史的快照分支强行合并。
 - 不确定是否应在旧项目上改动时，保持本仓库独立。

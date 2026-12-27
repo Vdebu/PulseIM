@@ -37,6 +37,7 @@
 #### CI 实测证据与 Git 同步边界
 
 - [GitHub Actions CI #52088613870](https://github.com/Vdebu/PulseIM/actions/runs/52088613870)：任务成功，PostgreSQL 16-alpine 服务健康，执行 go vet、go test -race、go build 全通过。日志明确存在 TEST_DATABASE_URL；测试进程确实使用独立数据库配置，含 HTTP/WebSocket 流程、并发私聊唯一性及 12 请求并发消息幂等。首次 CI 测试未启用 verbose，因此没有逐条打印测试方法名，后续启用 -v -count=1 与 PULSE_REQUIRE_POSTGRES_TESTS=1，缺少 DSN 时直接失败而非跳过。
+- [GitHub Actions CI #52088989844（严格验证）](https://github.com/Vdebu/PulseIM/actions/runs/52088989844)，远端 `0203c39605d8935f7a15485f13c4b9bb82be9c5c`：任务成功。日志逐条确认 TestHTTPAndWebSocket、TestPostgresIntegration、TestPostgresConcurrentMessageAndDirectRoom、TestConcurrentIdempotence、TestSlowSubscriberDoesNotBlock 全部 PASS，没有 SKIP；go vet 与 go build 也通过。真实 Docker 独立 PostgreSQL 验证已完成，不等于本机 PG17 登录、生产部署或高并发性能已验证。
 - GitHub 快照提交 `182175c9d9b3a43be8670017b1ec96b8639becf3` 与本地提交 `06434f1a8636caffb5cfcb199190151fa3cc5982` 的 tree SHA 均为 `2bd6d82e9e45e59933092e422596626218e0ad92`，说明文件树完全一致，但 commit SHA/父提交不同。远程 master 用于连接器同步及 CI，本地 main 原始提交历史仍完整保留。
 - 本机连接结果：pg_isready 正常，仅 psql 需要认证信息。不要为了测试重置旧数据库密码；GitHub Actions 的隔离测试已可复用。
 
