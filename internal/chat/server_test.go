@@ -164,6 +164,9 @@ func postgresTestStore(t *testing.T) *PostgresStore {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
+		if os.Getenv("PULSE_REQUIRE_POSTGRES_TESTS") == "1" {
+			t.Fatal("TEST_DATABASE_URL is required for this CI run")
+		}
 		t.Skip("set TEST_DATABASE_URL to a dedicated disposable test database")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
