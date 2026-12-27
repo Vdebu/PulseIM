@@ -1,6 +1,7 @@
 # PulseIM 项目协作约定
 
 - 技术目标：以真实 IM 业务驱动 Go 后端进阶，优先正确性、可测试性和可解释性，再引入分布式组件。
+- 前端统一使用 Vue 3 + TypeScript（严格类型检查、Composition API、Vite），类型、API 请求、业务状态与视图分层。依赖版本与锁文件纳入版本控制，生成产物与 node_modules 不提交。前端修改需执行 npm run format:check、npm run build（含 vue-tsc），并验证关键交互；避免退回原生 JS 操作 DOM 或堆砌无业务价值的依赖。
 - 不要为了覆盖技术而提前引入 Redis、RabbitMQ、gRPC 等；先记录当前瓶颈，再实现与验证对应改进。
 - 本项目首先是学习项目。每个阶段除功能交付外，必须留下可复现的学习记录，不能只列技术名词或生成结果：需求与约束、关键流程（含代码入口）、难点与不变量、失败场景/真实卡点、备选方案与取舍、验证命令与实际结果、未验证风险、下一步实验。
 - 在 `docs/learning/` 为重要版本补充讲解与动手实验；在 `docs/development-log.md` 记录每阶段的实现、实际排障及测试。在 `docs/decisions/` 为影响系统边界或可靠性语义的重大选择留下 ADR。可用 `docs/templates/milestone.md` 作为模板。

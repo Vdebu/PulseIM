@@ -2,22 +2,27 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.1 单实例 IM
+## 当前阶段：V0.2 第一阶段（在线状态）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
 - WebSocket 实时推送，HTTP 持久化发送与确认
 - 基于客户端消息 ID 的幂等发送、游标分页历史
 - 有界客户端发送缓冲区、Ping/Pong、断线重连
-- 内嵌响应式前端，无需额外 Node 构建
+- Vue 3 + TypeScript 响应式前端，Vite 构建后嵌入 Go 服务
+- 联系人在线状态、多窗口/多设备连接计数、连接断开与重新登录
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
 
-需要 Go 1.23.4 或兼容版本。
+需要 Go 1.23.4 或兼容版本，以及 Node.js 22.12+（或 24+）。在项目根目录执行：
 
 ```powershell
 go mod download
+cd frontend
+npm ci
+npm run build
+cd ..
 go run ./cmd/pulseim
 ```
 
@@ -74,21 +79,36 @@ go vet ./...
 
 第一次真实 PostgreSQL CI 验证已通过，见 [开发日志](docs/development-log.md#ci-实测证据与-git-同步边界)。本机未配置独立数据库时仍可运行内存模式的测试；CI 要求数据库测试不能跳过。
 
+### 前端开发与验证
+
+在 Go 后端运行后，于另一个终端执行：
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Vite 开发服务器代理 HTTP 与 WebSocket 请求到后端，使用终端显示的地址；若后端改端口，启动前设置 `$env:PULSE_BACKEND = "http://127.0.0.1:8081"`。生产构建运行 `npm run build`（含严格类型检查），构建产物被 Go embed 引入，不提交 Git；必须重新构建 Go 才能包含新的前端产物。
+
+浏览器端到端测试会注册合成测试账户、写入消息。只对独立测试库启动的后端设置 `PULSE_E2E_URL`，在 frontend 执行 `npm run test:e2e`。首次运行可安装 Chromium：`npx playwright install chromium`；如使用本机 Chrome 设置 `PULSE_E2E_BROWSER=chrome`。CI 自动构建并运行浏览器和后端测试。
+
 ## 项目结构
 
 ```
 cmd/pulseim/             服务启动、配置、资源生命周期
 internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
-internal/web/            embed 前端资源与静态 HTTP 服务
+frontend/                Vue 3 + TypeScript、Vite、浏览器端到端测试
+internal/web/            embed 构建后的前端资源与静态 HTTP 服务
 docs/                    架构取舍、迭代和学习路线
 .github/workflows/       自动化测试
 ```
 
 ## 业务与技术演进
 
-1. V0.1：单进程、可靠的基础消息流（当前）。
-2. V0.2：持久化会话/设备、在线状态、已读游标、可重复负载测试。
+1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
+2. V0.2：在线状态与单用户多连接统计已实现；持久化会话/设备、已读游标、可重复负载测试待实现。
 3. V0.3：RabbitMQ 与 transactional outbox；ACK、NACK、重试、死信、消费者幂等与故障恢复。
 4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
@@ -107,6 +127,7 @@ V0.1 的 WebSocket 推送尚非可靠消息队列：进程在持久化后、实�
 | [学习导览](docs/learning/README.md) | 学习路线与各阶段完成标准 |
 | [V0.1 关键流程与难点](docs/learning/v0.1-walkthrough.md) | 从发送一条消息追到数据库和 WebSocket；重点理解并发、幂等及权限 |
 | [V0.1 动手实验与排障](docs/learning/v0.1-labs.md) | 亲手复现正常流程、重试、慢消费者和并发边界 |
+| [V0.2 在线状态与 Vue 前端](docs/learning/v0.2-presence.md) | 长连接生命周期、并发计数、前后端分层及实验 |
 | [开发日志](docs/development-log.md) | 按时间记录真实问题、修复、测试状态和待办 |
 | [ADR 001：HTTP 写入 + WebSocket 推送](docs/decisions/0001-http-write-websocket-delivery.md) | 了解协议取舍 |
 | [ADR 002：单体先行，Outbox/MQ 后置](docs/decisions/0002-modular-monolith-first.md) | 了解架构演进依据 |

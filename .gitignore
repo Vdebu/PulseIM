@@ -8,3 +8,7 @@
 .idea/
 .vscode/
 coverage.out
+/frontend/node_modules/
+/internal/web/static/dist/
+/frontend/test-results/
+/frontend/playwright-report/

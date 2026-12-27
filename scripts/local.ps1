@@ -21,6 +21,15 @@ Push-Location $root
 try {
     [Environment]::SetEnvironmentVariable($name, $config[$name], 'Process')
     if ($Mode -eq 'Run') {
+        Push-Location (Join-Path $root 'frontend')
+        try {
+            if (-not (Test-Path -LiteralPath 'node_modules')) {
+                npm ci
+                if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency install failed.' }
+            }
+            npm run build
+            if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
+        } finally { Pop-Location }
         go run ./cmd/pulseim
     } else {
         $env:PULSE_REQUIRE_POSTGRES_TESTS = '1'

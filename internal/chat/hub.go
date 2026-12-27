@@ -11,9 +11,10 @@ type Event struct {
 }
 
 type subscriber struct {
-	uid   int64
-	token string
-	queue chan []byte
+	uid    int64
+	token  string
+	queue  chan []byte
+	active bool // guarded by Hub.mu; true only after a successful authenticated handshake
 }
 
 // Hub owns all subscriber queues. Slow consumers are disconnected instead of
@@ -21,9 +22,12 @@ type subscriber struct {
 type Hub struct {
 	mu      sync.Mutex
 	clients map[*subscriber]struct{}
+	online  map[int64]int
 }
 
-func NewHub() *Hub { return &Hub{clients: make(map[*subscriber]struct{})} }
+func NewHub() *Hub {
+	return &Hub{clients: make(map[*subscriber]struct{}), online: make(map[int64]int)}
+}
 func (h *Hub) subscribe(uid int64, token string) *subscriber {
 	s := &subscriber{uid: uid, token: token, queue: make(chan []byte, 64)}
 	h.mu.Lock()
@@ -31,9 +35,44 @@ func (h *Hub) subscribe(uid int64, token string) *subscriber {
 	h.mu.Unlock()
 	return s
 }
+
+// Pending subscribers may buffer messages before the handshake returns, but do
+// not count toward presence. A disconnect during the handshake cannot revive
+// a removed subscriber.
+func (h *Hub) activate(s *subscriber) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := h.clients[s]; !ok {
+		return false
+	}
+	if !s.active {
+		s.active = true
+		h.online[s.uid]++
+	}
+	return true
+}
+
+// Return a detached snapshot, not a reference to the mutable counter map.
+func (h *Hub) onlineUsers() map[int64]bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make(map[int64]bool, len(h.online))
+	for uid := range h.online {
+		out[uid] = true
+	}
+	return out
+}
+
 func (h *Hub) removeLocked(s *subscriber) {
 	if _, ok := h.clients[s]; ok {
 		delete(h.clients, s)
+		if s.active {
+			h.online[s.uid]--
+			if h.online[s.uid] == 0 {
+				delete(h.online, s.uid)
+			}
+			s.active = false
+		}
 		close(s.queue)
 	}
 }

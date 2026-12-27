@@ -1,0 +1,1 @@
+The Vue frontend has not been built. Run npm ci and npm run build in frontend/.

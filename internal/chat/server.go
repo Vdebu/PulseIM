@@ -212,7 +212,18 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ string)
 		storageError(w, e)
 		return
 	}
-	writeJSON(w, 200, v)
+	type contact struct {
+		User
+		Online bool `json:"online"`
+	}
+	// No Hub mutex is held during SQL or response serialization. Presence is
+	// a point-in-time view, not a durable delivery guarantee.
+	online := s.hub.onlineUsers()
+	out := make([]contact, 0, len(v))
+	for _, u := range v {
+		out = append(out, contact{User: u, Online: online[u.ID]})
+	}
+	writeJSON(w, 200, out)
 }
 func (s *Server) rooms(w http.ResponseWriter, r *http.Request, u User, _ string) {
 	v, e := s.store.ListRooms(r.Context(), u.ID)
@@ -343,6 +354,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, u User, token st
 	}
 	defer conn.Close()
 	if _, ok := s.getSession(token); !ok {
+		return
+	}
+	if !s.hub.activate(sub) {
 		return
 	}
 	done := make(chan struct{})

@@ -5,3 +5,7 @@ bin
 data
 *.exe
 *.log
+frontend/node_modules
+internal/web/static/dist
+frontend/test-results
+frontend/playwright-report

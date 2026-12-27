@@ -318,3 +318,134 @@ func TestSlowSubscriberDoesNotBlock(t *testing.T) {
 	h.remove(slow)
 	h.remove(fast)
 }
+
+// Real HTTP + WebSocket integration: two separate authenticated sessions for
+// one account. A single connection closing must not mark the account offline.
+func exercisePresence(t *testing.T, store Store, suffix string) {
+	t.Helper()
+	server := httptest.NewServer(NewServer(store).Handler())
+	defer server.Close()
+	observer, a, b := client(server.URL), client(server.URL), client(server.URL)
+	registerUser(t, observer, "watch"+suffix)
+	user := registerUser(t, a, "present"+suffix)
+	b.request(t, "POST", "/login", credentials{user.Username, "password_test"}, 200, nil)
+	waitOnline := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			var contacts []struct {
+				ID     int64 `json:"id"`
+				Online *bool `json:"online"`
+			}
+			observer.request(t, "GET", "/users", nil, 200, &contacts)
+			var found bool
+			for _, contact := range contacts {
+				if contact.ID == user.ID {
+					found = true
+					if contact.Online == nil {
+						t.Fatal("online status missing")
+					}
+					if *contact.Online == want {
+						return
+					}
+				}
+			}
+			if !found || time.Now().After(deadline) {
+				t.Fatalf("user %d online did not become %v", user.ID, want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitOnline(false) // authentication alone is not an active connection
+	wa, wb := a.ws(t), b.ws(t)
+	waitOnline(true)
+	// Ensure b's handshake is fully activated before closing a: publish a
+	// message and wait for b to receive it, then query the surviving connection.
+	var room Room
+	a.request(t, "POST", "/rooms", map[string]string{"name": "presence-" + suffix + "test"}, 201, &room)
+	readEvent(t, wb, "rooms_changed")
+	wa.Close()
+	// Logout of the first session is synchronous and must not revoke b.
+	a.request(t, "POST", "/logout", nil, 200, nil)
+	waitOnline(true)
+	b.request(t, "GET", "/me", nil, 200, nil)
+	b.request(t, "POST", "/logout", nil, 200, nil)
+	waitOnline(false)
+	// Re-login and reconnect; closing the last socket also marks offline.
+	b.request(t, "POST", "/login", credentials{user.Username, "password_test"}, 200, nil)
+	wb2 := b.ws(t)
+	waitOnline(true)
+	wb2.Close()
+	waitOnline(false)
+}
+
+func TestPresenceLifecycle(t *testing.T) {
+	exercisePresence(t, NewMemoryStore(), "")
+}
+
+func TestPostgresPresenceLifecycle(t *testing.T) {
+	exercisePresence(t, postgresTestStore(t), fmt.Sprintf("%x", time.Now().UnixNano()))
+}
+
+func TestHubPresenceCountsAndEviction(t *testing.T) {
+	h := NewHub()
+	pending := h.subscribe(1, "pending")
+	if h.onlineUsers()[1] {
+		t.Fatal("pending handshake counted as online")
+	}
+	h.remove(pending)
+	if h.activate(pending) {
+		t.Fatal("removed subscriber resurrected")
+	}
+	a, b := h.subscribe(1, "a"), h.subscribe(1, "b")
+	if !h.activate(a) || !h.activate(a) || !h.activate(b) {
+		t.Fatal("activation failed")
+	}
+	h.remove(a)
+	h.remove(a)
+	if !h.onlineUsers()[1] {
+		t.Fatal("one remaining connection should stay online")
+	}
+	for i := 0; i < 65; i++ {
+		h.publish(Event{Type: "message"}, Room{Kind: "channel"})
+	}
+	if h.onlineUsers()[1] {
+		t.Fatal("evicted final subscriber should be offline")
+	}
+	h.remove(b)
+	if len(h.onlineUsers()) != 0 {
+		t.Fatal("presence count leaked")
+	}
+}
+
+func TestHubConcurrentPresence(t *testing.T) {
+	h := NewHub()
+	const connections = 64
+	var ready, done sync.WaitGroup
+	ready.Add(connections)
+	done.Add(connections)
+	release := make(chan struct{})
+	for i := 0; i < connections; i++ {
+		go func(i int) {
+			defer done.Done()
+			sub := h.subscribe(7, fmt.Sprintf("session-%d", i))
+			if !h.activate(sub) {
+				t.Error("activation failed")
+			}
+			ready.Done()
+			<-release
+			h.remove(sub)
+			// A separate disconnect path may run at the same time.
+			h.disconnect(sub.token)
+		}(i)
+	}
+	ready.Wait()
+	h.mu.Lock()
+	active := h.online[7]
+	h.mu.Unlock()
+	close(release)
+	done.Wait()
+	if active != connections || h.onlineUsers()[7] {
+		t.Fatalf("unexpected presence after concurrency: initial=%d final=%v", active, h.onlineUsers())
+	}
+}
