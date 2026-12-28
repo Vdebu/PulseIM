@@ -34,11 +34,26 @@ type Message struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// Session describes an authenticated browser login, not a physical device.
+// The public ID is deliberately distinct from the private bearer token.
+type Session struct {
+	ID        int64     `json:"id"`
+	UserID    int64     `json:"-"`
+	UserAgent string    `json:"user_agent"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 // Store keeps transport independent of storage; a database is not required for tests.
 type Store interface {
 	CreateUser(context.Context, string, []byte) (User, error)
 	UserByName(context.Context, string) (User, error)
 	ListUsers(context.Context) ([]User, error)
+	CreateSession(ctx context.Context, session Session, tokenHash, previousHash string) (created Session, replacedID int64, err error)
+	LookupSession(context.Context, string, time.Time) (User, Session, error)
+	ListSessions(context.Context, int64, time.Time) ([]Session, error)
+	RevokeSession(context.Context, int64, int64) error
+	DeleteExpiredSessions(context.Context, time.Time) (int64, error)
 	ListRooms(context.Context, int64) ([]Room, error)
 	CreateRoom(context.Context, string) (Room, error)
 	OpenDM(context.Context, int64, int64) (Room, error)

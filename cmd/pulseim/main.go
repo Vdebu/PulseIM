@@ -36,11 +36,13 @@ func main() {
 		slog.Warn("demo memory mode; data is lost on restart")
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/api/", chat.NewServer(store).Handler())
+	app := chat.NewServer(store)
+	mux.Handle("/api/", app.Handler())
 	mux.Handle("/", web.Handler())
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go app.CleanupSessions(ctx)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

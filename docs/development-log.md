@@ -79,3 +79,14 @@
 - 最终提交前：引入固定版本 Prettier 及 CI 格式检查，格式检查、重新构建和 Chrome E2E 再次通过（1 场景，11.9s）；最终 Go 严格测试九项再次全部通过、go vet 通过。
 - 远端验证：[GitHub Actions CI #52139881755](https://github.com/Vdebu/PulseIM/actions/runs/52139881755) 完整 success；Ubuntu + PostgreSQL 16，npm ci、Prettier、vue-tsc/Vite build、Go vet、race 集成测试、Go build、Chromium 安装和 Browser E2E 及清理全部成功。测试源对应远端 49781b3d2d0c84e8599186b7b346875c91012090、本地 1a57c3765f922c478b0059b9b80474348e7ade48，公共 Git tree 3e51efe0d7ef4b41884bd6521303806145e38510。
 - 阶段同步：V0.1 本地 2471347 对应远端 6c0015b，V0.2 本地 1a57c37 对应远端 49781b3。原生 Git 连接仍遇到 Schannel SEC_E_NO_CREDENTIALS；按既有流程更新 master 快照、核对本地与远端 tree SHA，未 force push，未覆盖其他历史。凭据、node_modules、构建产物、浏览器测试报告均未提交。
+
+## 2026-12-28 — V0.2 第二阶段：持久化登录及设备管理
+
+- 新增 sessions 表和两个索引；独立随机 Cookie token 的 SHA-256 摘要、用户 ID、UA、固定 24h 到期时间存储在 PostgreSQL。内存实现提供相同接口但不能跨进程持久化。保留 bcrypt 密码散列；登录/轮换旧会话事务化；退出、按账号撤销会话、过期拒绝和清理。新增 `GET /api/sessions`、`DELETE /api/sessions/{id}`。
+- Hub 改用公开会话 ID 关联连接，撤销后关闭所有同会话订阅并维护在线计数；独立 closed 信号防止缓冲队列继续被消费，过期 timer 可在无消息时关闭连接。心跳继续检查存储，HTTP 鉴权查数据库并区分 401 与 503。这里的关闭队列风险属于源码审查判断，尚无真实线上泄露。跨实例立即撤销未实现，已开始的请求或帧可能完成。
+- Vue 3 + TypeScript 的 `SessionManager.vue`、`useSessions.ts` 提供当前/其他会话、登录及过期时间、刷新、二次确认撤销。会话不等同于物理设备。没有收集 IP 或设备指纹。
+- 实际测试卡点：第一轮新增内存 HTTP 测试使用长度为 2 的用户名 sa，触发正常的 400 校验（测试 fixture 错误，而非服务漏洞）；改用合法名字后通过。真实进程重启 smoke 首次 PowerShell 使用 Invoke-RestMethod 管道直接过滤 JSON 数组，未正确取得 current 项；改为读取响应 Content 并 ConvertFrom-Json 后测试通过。
+- 本机严格 `go test -race -v -count=3 ./...` 16 项测试连续三轮全部 PASS、无 SKIP，包含真实 PG 的会话撤销、跨账号越权 404、摘要查找、旧令牌重放 401、故意制造 UNIQUE 冲突验证事务回滚、过期边界及清理、重建 Store/Server 恢复和空闲 WebSocket 到期关闭。注入存储故障测试明确返回 503。go vet 与 go build 通过。
+- 实际应用进程 + 本机 PG17：在测试库注册账号，保存 Cookie，停止进程并重新启动，不重新登录，`GET /api/me` 200 且登录列表返回同一会话（该次 ID 78）；随后 logout，`GET /api/me` 401 符合预期。开发库真实启动并完成 additive schema 升级，未写入合成账号；测试进程已停止。
+- Vue Prettier、strict vue-tsc、Vite 构建通过；真实 Chrome Playwright E2E 扩展至登录设备列表、撤销另一个浏览器会话，被撤销浏览器回到登录页；剩余窗口继续在线，最后退出后离线。该次 1 场景 PASS（浏览器测试 11.6s），仍覆盖两用户实时聊天与刷新恢复。
+- 学习留档：[V0.2 持久化登录与设备管理](learning/v0.2-sessions.md)、[ADR 003](decisions/0003-persist-opaque-sessions.md)。下一步先定义房间内稳定提交顺序，再设计持久化已读水位和多端同步；随后压力测试及 RabbitMQ/Outbox。未验证跨实例立即撤销、公网生产安全、真实网络容量；本版本为本机学习环境。

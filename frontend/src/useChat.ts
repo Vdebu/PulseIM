@@ -219,7 +219,8 @@ export function useChat() {
       await chatApi.logout();
       stopLocal();
     } catch (cause) {
-      report(cause);
+      if (cause instanceof ApiError && cause.status === 401) stopLocal();
+      else report(cause);
     }
   }
   async function openDirect(user: User) {

@@ -11,10 +11,11 @@ type Event struct {
 }
 
 type subscriber struct {
-	uid    int64
-	token  string
-	queue  chan []byte
-	active bool // guarded by Hub.mu; true only after a successful authenticated handshake
+	uid       int64
+	sessionID int64
+	queue     chan []byte
+	closed    chan struct{}
+	active    bool // guarded by Hub.mu; true only after a successful authenticated handshake
 }
 
 // Hub owns all subscriber queues. Slow consumers are disconnected instead of
@@ -28,8 +29,8 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{clients: make(map[*subscriber]struct{}), online: make(map[int64]int)}
 }
-func (h *Hub) subscribe(uid int64, token string) *subscriber {
-	s := &subscriber{uid: uid, token: token, queue: make(chan []byte, 64)}
+func (h *Hub) subscribe(uid, sessionID int64) *subscriber {
+	s := &subscriber{uid: uid, sessionID: sessionID, queue: make(chan []byte, 64), closed: make(chan struct{})}
 	h.mu.Lock()
 	h.clients[s] = struct{}{}
 	h.mu.Unlock()
@@ -73,15 +74,16 @@ func (h *Hub) removeLocked(s *subscriber) {
 			}
 			s.active = false
 		}
+		close(s.closed)
 		close(s.queue)
 	}
 }
 func (h *Hub) remove(s *subscriber) { h.mu.Lock(); defer h.mu.Unlock(); h.removeLocked(s) }
-func (h *Hub) disconnect(token string) {
+func (h *Hub) disconnect(sessionID int64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for s := range h.clients {
-		if s.token == token {
+		if s.sessionID == sessionID {
 			h.removeLocked(s)
 		}
 	}

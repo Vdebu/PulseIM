@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
 import { errorMessage } from "../api";
+import SessionManager from "./SessionManager.vue";
 import type { Room, User } from "../types";
 import type { ChatState } from "../useChat";
 
@@ -31,6 +32,7 @@ const {
 const search = ref("");
 const sidebarOpen = ref(false);
 const contactsOpen = ref(false);
+const sessionsOpen = ref(false);
 const history = ref<HTMLElement | null>(null);
 const channelDialog = ref<HTMLDialogElement | null>(null);
 const channelName = ref("");
@@ -224,6 +226,14 @@ async function submitChannel() {
             >{{ connected ? "实时连接" : "重新连接中" }}</small
           >
         </div>
+        <button
+          class="icon-button"
+          title="登录设备"
+          aria-label="登录设备"
+          @click="sessionsOpen = true"
+        >
+          ⚙
+        </button>
         <button
           class="icon-button"
           title="退出登录"
@@ -433,5 +443,6 @@ async function submitChannel() {
         </div>
       </form>
     </dialog>
+    <SessionManager v-if="sessionsOpen" @close="sessionsOpen = false" />
   </main>
 </template>

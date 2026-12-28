@@ -1,4 +1,11 @@
-import type { Contact, Credentials, Message, Room, User } from "./types";
+import type {
+  Contact,
+  Credentials,
+  LoginSession,
+  Message,
+  Room,
+  User,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -44,6 +51,10 @@ export const chatApi = {
   authenticate: (register: boolean, credentials: Credentials) =>
     request<User>(register ? "/register" : "/login", "POST", credentials),
   logout: () => request<{ ok: boolean }>("/logout", "POST"),
+  sessions: (signal?: AbortSignal) =>
+    request<LoginSession[]>("/sessions", "GET", undefined, signal),
+  revokeSession: (id: number) =>
+    request<{ ok: boolean }>(`/sessions/${id}`, "DELETE"),
   contacts: (signal?: AbortSignal) =>
     request<Contact[]>("/users", "GET", undefined, signal),
   rooms: () => request<Room[]>("/rooms"),

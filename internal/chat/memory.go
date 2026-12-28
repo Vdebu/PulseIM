@@ -12,6 +12,8 @@ type MemoryStore struct {
 	users                           map[int64]User
 	rooms                           map[int64]Room
 	messages                        map[int64][]Message
+	sessions                        map[string]Session
+	nextSession                     int64
 	nextUser, nextRoom, nextMessage int64
 }
 
@@ -21,7 +23,7 @@ func NewMemoryStore() *MemoryStore {
 			1: {ID: 1, Kind: "channel", Name: "general"},
 			2: {ID: 2, Kind: "channel", Name: "development"},
 		},
-		messages: make(map[int64][]Message), nextRoom: 2,
+		messages: make(map[int64][]Message), sessions: make(map[string]Session), nextRoom: 2,
 	}
 }
 

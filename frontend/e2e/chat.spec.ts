@@ -81,13 +81,24 @@ test("two accounts exchange private messages; online survives one device closing
     ).toBeVisible();
     await expect(b.getByText(realtime, { exact: true })).toBeVisible();
     await authenticate(a2, alice, false);
+    await a.getByRole("button", { name: "登录设备" }).click();
+    const manager = a.getByRole("dialog", { name: "登录设备" });
+    await expect(manager.getByText("2 个有效会话")).toBeVisible();
+    await expect(manager.getByText("当前会话", { exact: true })).toBeVisible();
+    await manager.getByRole("button", { name: "撤销登录" }).click();
+    await manager.getByRole("button", { name: "确认撤销" }).click();
+    await expect(manager.getByText("1 个有效会话")).toBeVisible();
+    await expect(
+      a2.getByRole("button", { name: "登录", exact: true }),
+    ).toBeVisible();
+    await manager.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(a.getByText("实时连接", { exact: true })).toBeVisible();
+    await b.getByRole("button", { name: "刷新联系人" }).click();
+    await expect(aliceContact).toContainText("在线");
     await a.getByRole("button", { name: "退出登录" }).click();
     await expect(
       a.getByRole("button", { name: "登录", exact: true }),
     ).toBeVisible();
-    await b.getByRole("button", { name: "刷新联系人" }).click();
-    await expect(aliceContact).toContainText("在线");
-    await a2.getByRole("button", { name: "退出登录" }).click();
     await expect(aliceContact).toContainText("离线");
   } finally {
     await Promise.all(contexts.map((context) => context.close()));

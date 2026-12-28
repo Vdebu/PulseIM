@@ -7,6 +7,14 @@ export interface Contact extends User {
   online: boolean;
 }
 
+export interface LoginSession {
+  id: number;
+  user_agent: string;
+  created_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
 export interface Room {
   id: number;
   kind: "channel" | "direct";

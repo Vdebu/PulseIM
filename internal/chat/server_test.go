@@ -302,8 +302,8 @@ func TestConcurrentIdempotence(t *testing.T) {
 }
 func TestSlowSubscriberDoesNotBlock(t *testing.T) {
 	h := NewHub()
-	slow := h.subscribe(1, "s")
-	fast := h.subscribe(2, "f")
+	slow := h.subscribe(1, 1)
+	fast := h.subscribe(2, 2)
 	room := Room{Kind: "channel"}
 	for i := 0; i < 65; i++ {
 		h.publish(Event{Type: "message"}, room)
@@ -389,7 +389,7 @@ func TestPostgresPresenceLifecycle(t *testing.T) {
 
 func TestHubPresenceCountsAndEviction(t *testing.T) {
 	h := NewHub()
-	pending := h.subscribe(1, "pending")
+	pending := h.subscribe(1, 1)
 	if h.onlineUsers()[1] {
 		t.Fatal("pending handshake counted as online")
 	}
@@ -397,7 +397,7 @@ func TestHubPresenceCountsAndEviction(t *testing.T) {
 	if h.activate(pending) {
 		t.Fatal("removed subscriber resurrected")
 	}
-	a, b := h.subscribe(1, "a"), h.subscribe(1, "b")
+	a, b := h.subscribe(1, 2), h.subscribe(1, 3)
 	if !h.activate(a) || !h.activate(a) || !h.activate(b) {
 		t.Fatal("activation failed")
 	}
@@ -428,7 +428,7 @@ func TestHubConcurrentPresence(t *testing.T) {
 	for i := 0; i < connections; i++ {
 		go func(i int) {
 			defer done.Done()
-			sub := h.subscribe(7, fmt.Sprintf("session-%d", i))
+			sub := h.subscribe(7, int64(i+1))
 			if !h.activate(sub) {
 				t.Error("activation failed")
 			}
@@ -436,7 +436,7 @@ func TestHubConcurrentPresence(t *testing.T) {
 			<-release
 			h.remove(sub)
 			// A separate disconnect path may run at the same time.
-			h.disconnect(sub.token)
+			h.disconnect(sub.sessionID)
 		}(i)
 	}
 	ready.Wait()

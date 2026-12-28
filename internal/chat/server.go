@@ -1,8 +1,7 @@
 package chat
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -20,26 +18,17 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const cookieName = "pulse_session"
-const sessionTTL = 24 * time.Hour
-
 var usernamePattern = regexp.MustCompile(`^[a-z0-9_]{3,24}$`)
 var roomPattern = regexp.MustCompile(`^[a-z0-9_-]{2,40}$`)
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,80}$`)
 
-type session struct {
-	user    User
-	expires time.Time
-}
 type Server struct {
-	store    Store
-	hub      *Hub
-	sessions map[string]session
-	mu       sync.Mutex
+	store Store
+	hub   *Hub
 }
 
 func NewServer(store Store) *Server {
-	return &Server{store: store, hub: NewHub(), sessions: map[string]session{}}
+	return &Server{store: store, hub: NewHub()}
 }
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -48,6 +37,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.auth(s.logout))
 	m.HandleFunc("GET /api/me", s.auth(s.me))
+	m.HandleFunc("GET /api/sessions", s.auth(s.listSessions))
+	m.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.revokeSession))
 	m.HandleFunc("GET /api/users", s.auth(s.users))
 	m.HandleFunc("GET /api/rooms", s.auth(s.rooms))
 	m.HandleFunc("POST /api/rooms", s.auth(s.createRoom))
@@ -105,54 +96,6 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 	}
 	return true
 }
-func (s *Server) newSession(w http.ResponseWriter, r *http.Request, u User) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		fail(w, 500, "session error")
-		return
-	}
-	token := hex.EncodeToString(buf)
-	now := time.Now()
-	u.PasswordHash = nil
-	s.mu.Lock()
-	for k, v := range s.sessions {
-		if now.After(v.expires) {
-			delete(s.sessions, k)
-		}
-	}
-	s.sessions[token] = session{u, now.Add(sessionTTL)}
-	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	writeJSON(w, 200, u)
-}
-func (s *Server) getSession(token string) (User, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.sessions[token]
-	if !ok || time.Now().After(v.expires) {
-		delete(s.sessions, token)
-		return User{}, false
-	}
-	return v.user, true
-}
-
-type authedHandler func(http.ResponseWriter, *http.Request, User, string)
-
-func (s *Server) auth(next authedHandler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil {
-			fail(w, 401, "sign in required")
-			return
-		}
-		u, ok := s.getSession(c.Value)
-		if !ok {
-			fail(w, 401, "sign in required")
-			return
-		}
-		next(w, r, u, c.Value)
-	}
-}
 
 type credentials struct {
 	Username string `json:"username"`
@@ -197,16 +140,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.newSession(w, r, u)
 }
-func (s *Server) logout(w http.ResponseWriter, r *http.Request, u User, token string) {
-	s.mu.Lock()
-	delete(s.sessions, token)
-	s.mu.Unlock()
-	s.hub.disconnect(token)
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: -1})
-	writeJSON(w, 200, map[string]bool{"ok": true})
-}
-func (s *Server) me(w http.ResponseWriter, r *http.Request, u User, _ string) { writeJSON(w, 200, u) }
-func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ string) {
+func (s *Server) me(w http.ResponseWriter, r *http.Request, u User, _ Session) { writeJSON(w, 200, u) }
+func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ Session) {
 	v, e := s.store.ListUsers(r.Context())
 	if e != nil {
 		storageError(w, e)
@@ -225,7 +160,7 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ string)
 	}
 	writeJSON(w, 200, out)
 }
-func (s *Server) rooms(w http.ResponseWriter, r *http.Request, u User, _ string) {
+func (s *Server) rooms(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	v, e := s.store.ListRooms(r.Context(), u.ID)
 	if e != nil {
 		storageError(w, e)
@@ -233,7 +168,7 @@ func (s *Server) rooms(w http.ResponseWriter, r *http.Request, u User, _ string)
 	}
 	writeJSON(w, 200, v)
 }
-func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, _ User, _ string) {
+func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, _ User, _ Session) {
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -253,7 +188,7 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, _ User, _ st
 	s.hub.publish(Event{Type: "rooms_changed"}, room)
 	writeJSON(w, 201, room)
 }
-func (s *Server) direct(w http.ResponseWriter, r *http.Request, u User, _ string) {
+func (s *Server) direct(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	var req struct {
 		UserID int64 `json:"user_id"`
 	}
@@ -281,7 +216,7 @@ func (s *Server) authorizedRoom(w http.ResponseWriter, r *http.Request, u User) 
 	}
 	return room, true
 }
-func (s *Server) history(w http.ResponseWriter, r *http.Request, u User, _ string) {
+func (s *Server) history(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	room, ok := s.authorizedRoom(w, r, u)
 	if !ok {
 		return
@@ -311,7 +246,7 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, u User, _ strin
 	}
 	writeJSON(w, 200, msgs)
 }
-func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ string) {
+func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	room, ok := s.authorizedRoom(w, r, u)
 	if !ok {
 		return
@@ -343,17 +278,26 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ string) 
 
 var upgrader = websocket.Upgrader{ReadBufferSize: 1024, WriteBufferSize: 4096}
 
-func (s *Server) socket(w http.ResponseWriter, r *http.Request, u User, token string) {
+func (s *Server) socket(w http.ResponseWriter, r *http.Request, u User, session Session) {
 	// Register before returning the handshake so the client cannot miss a
 	// message sent immediately after it observes an open WebSocket.
-	sub := s.hub.subscribe(u.ID, token)
+	sub := s.hub.subscribe(u.ID, session.ID)
 	defer s.hub.remove(sub)
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
-	if _, ok := s.getSession(token); !ok {
+	// A revoke can race the handshake. Revalidate after subscribing; a
+	// local revoke also removes the pending subscriber before activation.
+	hash := cookieDigest(r)
+	validSession := func() bool {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		_, current, err := s.store.LookupSession(ctx, hash, time.Now().UTC())
+		return err == nil && current.ID == session.ID
+	}
+	if !validSession() {
 		return
 	}
 	if !s.hub.activate(sub) {
@@ -373,23 +317,33 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, u User, token st
 	}()
 	ticker := time.NewTicker(25 * time.Second)
 	defer ticker.Stop()
+	expiry := time.NewTimer(time.Until(session.ExpiresAt))
+	defer expiry.Stop()
 	for {
 		select {
 		case <-done:
 			return
+		case <-sub.closed:
+			return
+		case <-expiry.C:
+			return
 		case data, ok := <-sub.queue:
-			if !ok {
+			if !ok || !time.Now().Before(session.ExpiresAt) {
 				return
 			}
-			if _, valid := s.getSession(token); !valid {
+			// A closed buffered channel can still yield messages. Do not drain
+			// a revoked/evicted connection's queue.
+			select {
+			case <-sub.closed:
 				return
+			default:
 			}
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
 				return
 			}
 		case <-ticker.C:
-			if _, ok := s.getSession(token); !ok {
+			if !validSession() {
 				return
 			}
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))

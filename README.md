@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.2 第一阶段（在线状态）
+## 当前阶段：V0.2 第二阶段（在线状态与持久化登录）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -11,6 +11,7 @@
 - 有界客户端发送缓冲区、Ping/Pong、断线重连
 - Vue 3 + TypeScript 响应式前端，Vite 构建后嵌入 Go 服务
 - 联系人在线状态、多窗口/多设备连接计数、连接断开与重新登录
+- PostgreSQL 持久化登录会话、24 小时有效期、跨重启恢复、登录设备列表及独立撤销
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -48,6 +49,8 @@ TEST_DATABASE_URL=postgres://pulseim_test:YOUR_TEST_PASSWORD@127.0.0.1:5432/puls
 ```
 
 打开 http://127.0.0.1:8080，可设置 `$env:PULSE_ADDR = "127.0.0.1:8081"` 使用其他端口。pgAdmin 可连接本机 5432 查看 `pulseim` 的 Schemas → public → Tables；测试库含自动测试产生的合成数据。两库独立，不使用旧项目数据库。
+
+在 PostgreSQL 模式，24 小时内未撤销的登录会话在服务重启后仍有效；升级前旧内存会话需要重新登录一次。点击左下角“登录设备”可查看、撤销其他浏览器登录。一个登录会话可能对应多个标签页，不代表唯一物理设备。内存模式仍不保留重启后的会话。
 
 ### Docker
 
@@ -108,7 +111,7 @@ docs/                    架构取舍、迭代和学习路线
 ## 业务与技术演进
 
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
-2. V0.2：在线状态与单用户多连接统计已实现；持久化会话/设备、已读游标、可重复负载测试待实现。
+2. V0.2：在线状态、单用户多连接统计、持久化会话与登录设备管理已实现；已读游标、可重复负载测试待实现。
 3. V0.3：RabbitMQ 与 transactional outbox；ACK、NACK、重试、死信、消费者幂等与故障恢复。
 4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
@@ -128,6 +131,7 @@ V0.1 的 WebSocket 推送尚非可靠消息队列：进程在持久化后、实�
 | [V0.1 关键流程与难点](docs/learning/v0.1-walkthrough.md) | 从发送一条消息追到数据库和 WebSocket；重点理解并发、幂等及权限 |
 | [V0.1 动手实验与排障](docs/learning/v0.1-labs.md) | 亲手复现正常流程、重试、慢消费者和并发边界 |
 | [V0.2 在线状态与 Vue 前端](docs/learning/v0.2-presence.md) | 长连接生命周期、并发计数、前后端分层及实验 |
+| [V0.2 持久化登录与设备管理](docs/learning/v0.2-sessions.md) | Cookie、会话哈希、SQL 事务、鉴权边界、会话撤销与 WebSocket |
 | [开发日志](docs/development-log.md) | 按时间记录真实问题、修复、测试状态和待办 |
 | [ADR 001：HTTP 写入 + WebSocket 推送](docs/decisions/0001-http-write-websocket-delivery.md) | 了解协议取舍 |
 | [ADR 002：单体先行，Outbox/MQ 后置](docs/decisions/0002-modular-monolith-first.md) | 了解架构演进依据 |
