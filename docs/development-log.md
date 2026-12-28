@@ -90,3 +90,5 @@
 - 实际应用进程 + 本机 PG17：在测试库注册账号，保存 Cookie，停止进程并重新启动，不重新登录，`GET /api/me` 200 且登录列表返回同一会话（该次 ID 78）；随后 logout，`GET /api/me` 401 符合预期。开发库真实启动并完成 additive schema 升级，未写入合成账号；测试进程已停止。
 - Vue Prettier、strict vue-tsc、Vite 构建通过；真实 Chrome Playwright E2E 扩展至登录设备列表、撤销另一个浏览器会话，被撤销浏览器回到登录页；剩余窗口继续在线，最后退出后离线。该次 1 场景 PASS（浏览器测试 11.6s），仍覆盖两用户实时聊天与刷新恢复。
 - 学习留档：[V0.2 持久化登录与设备管理](learning/v0.2-sessions.md)、[ADR 003](decisions/0003-persist-opaque-sessions.md)。下一步先定义房间内稳定提交顺序，再设计持久化已读水位和多端同步；随后压力测试及 RabbitMQ/Outbox。未验证跨实例立即撤销、公网生产安全、真实网络容量；本版本为本机学习环境。
+- 本机开发库使用 pulseim_dev 账户只读查询 information_schema.columns，实际确认 sessions 六列 id、user_id、token_hash、user_agent、created_at、expires_at，未查看或打印摘要、Cookie 或密码。
+- 远端验证：[GitHub Actions CI #52230908344](https://github.com/Vdebu/PulseIM/actions/runs/52230908344) 完整 success；Ubuntu + PostgreSQL 16 的 npm ci、Prettier、vue-tsc/Vite、Go vet、race 测试、Go build、Chromium 安装、Browser E2E 及清理全部成功。对应本地 723d7244b1ef316a37f98f13b5e18d5b47176619、远端 9bee60a76dbfc084a8cfbb879acc488f66b0aef9、共同 Git tree 65e7f4343b0ea321c46705f6e7c31f20e98ed8ab。本次原生 Git ls-remote 仍报 Schannel SEC_E_NO_CREDENTIALS；按既定 master 快照分支同步，树 SHA 一致，未强制推送。
