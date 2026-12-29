@@ -87,7 +87,7 @@ go test ./...
 go vet ./...
 ```
 
-测试覆盖真正的 HTTP/WebSocket 客户端、两用户互发、第三方私聊隔离、幂等重试、游标分页以及慢客户端隔离。配置 TEST_DATABASE_URL 可以在专用测试数据库上运行同一套集成测试及真实 PostgreSQL 并发私聊/消息幂等测试（会写入测试数据，不会清空数据库）。GitHub Actions 使用独立 PostgreSQL 服务执行集成验证。
+测试覆盖真正的 HTTP/WebSocket 客户端、两用户互发、第三方私聊隔离、幂等重试、游标分页以及慢客户端隔离。配置 TEST_DATABASE_URL 可以在专用测试数据库上运行同一套集成测试及真实 PostgreSQL 并发私聊/消息幂等测试（会写入测试数据，不会清空数据库）。GitHub Actions 使用独立 PostgreSQL 与 RabbitMQ 服务执行集成验证。V0.3 首次真实服务 CI 已通过：35 个 Go 顶层用例与 10 个子用例（race、无跳过），直接投递与 MQ 投递浏览器各 2 项通过，见 [CI 验收](https://github.com/Vdebu/PulseIM/actions/runs/52554892215) 与开发日志。
 
 第一次真实 PostgreSQL CI 验证已通过，见 [开发日志](docs/development-log.md#ci-实测证据与-git-同步边界)。本机未配置独立数据库时仍可运行内存模式的测试；CI 要求数据库测试不能跳过。
 
