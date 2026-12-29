@@ -135,3 +135,4 @@
 - 更新 benchmark harness 与 CI：MQ 模式等待消费者及空积压，真实 WebSocket 全量核对、持久化历史、SQL settlement/ACK 独立确认、250ms 采样队列积压。CI 专用库/队列隔离 8 轮直接/MQ 对照，先用独立小型 smoke 验收。mqfault 构建标签中只允许显式 GitHub Actions service ID 执行真实 graceful docker stop/start、断线期间写入和恢复后完整投递。
 - 本机复现卡点：Docker config/daemon 访问仍受限（Access is denied），原生 git ls-remote getaddrinfo thread failed to start。未修改本机 Docker、PG、凭据、权限。chat/loadtest go vet 及 7 项选定 race 用例通过（新增 20×100 次并发计数、Hub、退避、基准等）；完整真实依赖/容器、浏览器和基准待 CI 检查。尚无本轮实测性能数据。
 - 学习档案：[V0.3 MQ 恢复与基准](learning/v0.3-mq-recovery-benchmark.md)，含指标精确语义、双重确认、诊断安全、变量控制与动手实验。未声称生产级可用性/容量或跨实例路由。
+- 首轮 CI [#52559900773](https://github.com/Vdebu/PulseIM/actions/runs/52559900773) 的全项目 Go vet、race 测试、build、前端格式与构建及两种投递浏览器 E2E 均已通过；实际故障实验开始发送首条消息时收到 HTTP 400，未运行 docker stop。根因是测试 fixture 的 client_id "fault_0" 长度低于现有消息 ID 校验下限；修为 "fault_msg_0" 等合法键，不降低业务校验，不把首轮故障实验或未执行的对照标为成功。

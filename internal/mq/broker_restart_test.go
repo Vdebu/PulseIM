@@ -91,7 +91,7 @@ func TestRabbitMQBrokerRestart(t *testing.T) {
 	}
 	send := func(i int) chat.Message {
 		var m chat.Message
-		a.request(t, server.URL, "POST", "/rooms/1/messages", map[string]string{"client_id": fmt.Sprintf("fault_%d", i), "content": fmt.Sprintf("synthetic %d", i)}, 201, &m)
+		a.request(t, server.URL, "POST", "/rooms/1/messages", map[string]string{"client_id": fmt.Sprintf("fault_msg_%d", i), "content": fmt.Sprintf("synthetic %d", i)}, 201, &m)
 		return m
 	}
 	read := func() chat.Message {
