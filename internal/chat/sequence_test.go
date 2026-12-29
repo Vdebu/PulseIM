@@ -340,7 +340,7 @@ func TestPostgresLegacyMigration(t *testing.T) {
 	if err = tx.QueryRowContext(ctx, "SELECT last_seq FROM rooms WHERE id=1").Scan(&last); err != nil || last != 2 {
 		t.Fatal(last, err)
 	}
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&versions); err != nil || versions != 1 {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM schema_migrations").Scan(&versions); err != nil || versions != int64(len(migrations)) {
 		t.Fatal(versions, err)
 	}
 	if err = tx.QueryRowContext(ctx, "SELECT room_seq FROM messages WHERE id=18").Scan(&seq); err != nil || seq != 1 {

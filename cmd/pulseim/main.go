@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Vdebu/PulseIM/internal/chat"
+	"github.com/Vdebu/PulseIM/internal/mq"
 	"github.com/Vdebu/PulseIM/internal/web"
 )
 
@@ -20,6 +22,21 @@ func main() {
 		addr = "127.0.0.1:8080"
 	}
 	dsn := os.Getenv("DATABASE_URL")
+	mqConfig := mq.Config{URL: os.Getenv("PULSE_AMQP_URL"), Queue: os.Getenv("PULSE_MQ_QUEUE")}
+	queued := mqConfig.URL != ""
+	if queued {
+		if dsn == "" || benchmarkEnabled() {
+			slog.Error("RabbitMQ requires PostgreSQL and is not enabled for baseline benchmark mode")
+			os.Exit(1)
+		}
+		if err := mqConfig.Validate(); err != nil {
+			slog.Error("invalid RabbitMQ configuration", "error", err)
+			os.Exit(1)
+		}
+	} else if mqConfig.Queue != "" {
+		slog.Error("PULSE_MQ_QUEUE requires PULSE_AMQP_URL")
+		os.Exit(1)
+	}
 	if benchmarkEnabled() {
 		if err := validateBenchmark(addr, dsn, os.Getenv("TEST_DATABASE_URL")); err != nil {
 			slog.Error("unsafe benchmark configuration", "error", err)
@@ -27,9 +44,14 @@ func main() {
 		}
 	}
 	var store chat.Store
+	var pg *chat.PostgresStore
 	if dsn != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		db, err := chat.OpenPostgres(ctx, dsn)
+		open := chat.OpenPostgres
+		if queued {
+			open = chat.OpenPostgresWithOutbox
+		}
+		db, err := open(ctx, dsn)
 		cancel()
 		if err != nil {
 			slog.Error("postgres unavailable", "error", err)
@@ -37,6 +59,7 @@ func main() {
 		}
 		defer db.Close()
 		store = db
+		pg = db
 		slog.Info("using PostgreSQL")
 	} else {
 		store = chat.NewMemoryStore()
@@ -53,6 +76,17 @@ func main() {
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var workers sync.WaitGroup
+	if queued {
+		// Connection to RabbitMQ is asynchronous: a broker outage does not
+		// prevent SQL commits or history recovery. No direct-send fallback.
+		pub := mq.NewPublisher(mqConfig)
+		workers.Add(2)
+		go func() { defer workers.Done(); defer pub.Close(); chat.RunOutbox(ctx, pg, pub) }()
+		go func() { defer workers.Done(); mq.RunConsumer(ctx, mqConfig, app.NotifyOutboxMessage) }()
+		slog.Info("message outbox and RabbitMQ delivery enabled")
+	}
+	defer func() { stop(); workers.Wait() }()
 	go app.CleanupSessions(ctx)
 	go func() {
 		<-ctx.Done()

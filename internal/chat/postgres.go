@@ -17,11 +17,20 @@ var schema string
 
 type PostgresStore struct {
 	db          *sql.DB
+	outbox      bool // immutable after OpenPostgresWithOutbox
 	lockQueries atomic.Uint64
 	lockNanos   atomic.Uint64
 }
 
 func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
+	return openPostgres(ctx, dsn, false)
+}
+
+func OpenPostgresWithOutbox(ctx context.Context, dsn string) (*PostgresStore, error) {
+	return openPostgres(ctx, dsn, true)
+}
+
+func openPostgres(ctx context.Context, dsn string, outbox bool) (*PostgresStore, error) {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
@@ -36,7 +45,7 @@ func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
 		db.Close()
 		return nil, err
 	}
-	return &PostgresStore{db: db}, nil
+	return &PostgresStore{db: db, outbox: outbox}, nil
 }
 func (s *PostgresStore) Close() error { return s.db.Close() }
 func dbErr(err error) error {
@@ -220,6 +229,15 @@ VALUES($1,$2,$3,$4,$5,clock_timestamp()) RETURNING id,created_at`, rid, m.Seq, u
 	}
 	if _, err = tx.ExecContext(c, "UPDATE rooms SET last_seq=$2 WHERE id=$1", rid, m.Seq); err != nil {
 		return Message{}, false, err
+	}
+	if s.outbox {
+		id, err := randomEventID()
+		if err != nil {
+			return Message{}, false, err
+		}
+		if _, err = tx.ExecContext(c, "INSERT INTO message_outbox(event_id,message_id) VALUES($1,$2)", id, m.ID); err != nil {
+			return Message{}, false, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Message{}, false, err

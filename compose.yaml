@@ -19,10 +19,30 @@ services:
     environment:
       PULSE_ADDR: 0.0.0.0:8080
       DATABASE_URL: postgres://pulseim:${POSTGRES_PASSWORD:-pulseim_dev_only}@postgres:5432/pulseim?sslmode=disable
+      PULSE_AMQP_URL: amqp://pulseim:${RABBITMQ_PASSWORD:-pulseim_mq_dev_only}@rabbitmq:5672/
+      PULSE_MQ_QUEUE: pulseim.messages.v1
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    environment:
+      RABBITMQ_DEFAULT_USER: pulseim
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pulseim_mq_dev_only}
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - pulse-mq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 volumes:
   pulse-data:
+  pulse-mq-data:

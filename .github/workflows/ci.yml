@@ -17,9 +17,21 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U pulseim -d pulseim_test"
           --health-interval 5s --health-timeout 3s --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.1-management
+        env:
+          RABBITMQ_DEFAULT_USER: pulseim
+          RABBITMQ_DEFAULT_PASS: test_only
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://pulseim:test_only@localhost:5432/pulseim_test?sslmode=disable
       PULSE_REQUIRE_POSTGRES_TESTS: '1'
+      TEST_AMQP_URL: amqp://pulseim:test_only@127.0.0.1:5672/
+      PULSE_REQUIRE_MQ_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,6 +48,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.23.4'
+      - run: go mod download && go mod verify
       - run: go vet ./...
       - run: go test -race -v -count=1 ./...
       - run: go build ./cmd/pulseim
@@ -45,6 +58,15 @@ jobs:
         shell: bash
         run: |
           DATABASE_URL="$TEST_DATABASE_URL" PULSE_ADDR=127.0.0.1:8080 ./pulseim &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
+          cd frontend
+          PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e
+      - name: Browser E2E (RabbitMQ delivery)
+        shell: bash
+        run: |
+          DATABASE_URL="$TEST_DATABASE_URL" PULSE_ADDR=127.0.0.1:8080 PULSE_AMQP_URL="$TEST_AMQP_URL" PULSE_MQ_QUEUE=pulseim.browser.ci.v1 ./pulseim &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health

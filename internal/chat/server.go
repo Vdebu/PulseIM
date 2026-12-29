@@ -23,12 +23,17 @@ var roomPattern = regexp.MustCompile(`^[a-z0-9_-]{2,40}$`)
 var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,80}$`)
 
 type Server struct {
-	store Store
-	hub   *Hub
+	store         Store
+	hub           *Hub
+	asyncMessages bool
 }
 
 func NewServer(store Store) *Server {
-	return &Server{store: store, hub: NewHub()}
+	s := &Server{store: store, hub: NewHub()}
+	if pg, ok := store.(*PostgresStore); ok {
+		s.asyncMessages = pg.outbox
+	}
+	return s
 }
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -315,7 +320,9 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ Session)
 		return
 	}
 	if created {
-		s.hub.publish(Event{Type: "message", Message: &msg}, room)
+		if !s.asyncMessages {
+			s.hub.publish(Event{Type: "message", Message: &msg}, room)
+		}
 		writeJSON(w, 201, msg)
 	} else {
 		writeJSON(w, 200, msg)

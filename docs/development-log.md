@@ -116,3 +116,10 @@
 - 学习档案：[网络压测](learning/v0.2-loadtest.md)、[ADR 005](decisions/0005-measure-before-broker.md)。后续在同口径下进入 Transactional Outbox 和 RabbitMQ。短时间公共频道闭环并非开放到达率、真实浏览器混合负载、长时间或生产容量测试。
 - 远端实测：[GitHub Actions #52513679176](https://github.com/Vdebu/PulseIM/actions/runs/52513679176) 完整 success（29 个顶层 Go 测试 PASS、10 个隔离子测试 PASS、无 SKIP，Vue E2E 2/2，网络冒烟及基线均通过）。源代码本地 0166bf737cb8868814f4ccdb0134e829627944b8、远端 ba8f163f8e2118062cb64b01b1efbe103142671e、相同 Git tree d1ab4e808895d4163ca36155816a11c744c9004a。已保存 [基线表与分析](benchmarks/2026-12-29-ci-baseline.md) 和 [实际 JSON 数据](benchmarks/2026-12-29-ci-baseline.json)，不是本机测量。
 - 实际基线：五轮各 100 个连接、16 写者、500 条消息，全部 500/500 持久化、50,000/50,000 次投递（累计 250,000 次）、无漏送/重复/淘汰/断连，连接清理到 0。PG 1 房间分别 389.6 / 369.8 条/s，8 房间分别 134.4 / 468.4 条/s；分散房间的结果不稳定，第一轮 WS P95 352.1ms，第二轮 75.2ms。没有观测到连接池等待，不等于证明无锁竞争；平均锁获取查询包含 SQL/调度/网络，不能单独归因。未收集持续 PG 阻塞链、I/O/WAL/CPU 等证据，不宣称分散房间稳定提速。此现象是实测分析重点，保留原始数字，不挑选较快结果。V0.2 阶段网络基线已完成，下一阶段 V0.3：transactional outbox + RabbitMQ。
+
+## 2026-12-29 — V0.3 第一阶段：Transactional Outbox + RabbitMQ
+
+- 新增 migration 2（不重建表、不补发旧消息）、message_outbox、同事务插入、幂等唯一约束；领取使用 SKIP LOCKED、30 秒租约/随机 token，网络 I/O 不在 SQL 事务内，确认后条件结算，失败指数退避且不静默丢弃。
+- 引入官方 Go AMQP 1.10.0 客户端。单在途 persistent mandatory publish、durable classic queue、独立连接、确认/return 检查、取消关闭专属 TCP 连接。消费端 prefetch=1，手动 ACK、临时失败 NACK requeue、无效事件 DLQ、有界进程内去重；只传事件 ID，数据库恢复消息与权限。HTTP 写入、room_seq 和 Vue/TS 补齐语义保留。未实现跨网关投递、端到端 exactly-once、DLQ 自动重放、清理与监控。
+- 真实环境卡点：本机沙箱无法下载新 module（TCP ConnectEx 失败），Docker 访问 config/daemon 被拒绝；未改权限、旧数据库或 Docker 配置。依赖文档确认 PublishWithContext 在固定版本并不遵守 context，采用专属连接关闭实现超时；该项为 API 源码/文档判断，不是已发生的生产事故。新增 RabbitMQ + PostgreSQL 真实 CI、原 Vue 浏览器场景在两种投递模式下回归。已通过本机非网络 chat race 选定用例；完整编译和真实服务测试等待 CI 验收。
+- 学习档案：[V0.3 Outbox 与 RabbitMQ](learning/v0.3-outbox-rabbitmq.md) 和 [ADR 006](decisions/0006-transactional-outbox-rabbitmq.md)，含双写故障窗口、租约、确认/ACK、权限、恢复实验及六类面试问题。配置为显式可选（Compose 默认启用），不更改现有本地 .env.local。

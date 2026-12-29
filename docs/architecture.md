@@ -1,6 +1,6 @@
-# 架构与演进依据（V0.2 第四阶段）
+# 架构与演进依据（V0.3 第一阶段）
 
-## 消息流
+## 消息流（直接投递模式）
 
 ```mermaid
 sequenceDiagram
@@ -29,6 +29,10 @@ sequenceDiagram
 - PostgreSQL 模式的 Session 保存在 sessions 表，仅存 256 位随机令牌的 SHA-256 摘要；有效期固定 24 小时，登录轮换旧 Cookie 与新增会话在同一事务完成。每个 HTTP 鉴权请求查存储；单实例 WebSocket 以 session ID 管理，撤销时主动关闭，过期由定时器触发，心跳时重新校验。多实例撤销通知仍待设计。
 - 在线状态指当前单实例 Hub 中有至少一个已完成认证握手且尚未移除的 WebSocket 连接。连接统计在同一互斥锁下维护；待握手连接可缓冲消息但不计在线。联系人查询附带在线快照，前端约每 5 秒刷新；不是精确的用户可达性保证，也不是持久化会话。
 - 默认本机绑定；注册和登录限流、TLS 终止、治理、审计、管理权限等公网必需功能后续完善。
+
+## V0.3 异步通知模式
+
+PostgreSQL 事务同时提交消息与 outbox 行；HTTP 应答不等待 MQ。后台短租约领取事件、发布并等待 broker confirm，另一个独立消费者手动 ACK（查 SQL 恢复内容和权限后尝试 Hub 扇出）。失败保留待发送或重投，坏事件死信；有界本地去重不是 durable exactly-once。HTTP/WS 通知与 room_seq 历史同步协议不变。房间、在线、已读通知仍为直接模式。仅单网关，队列与数据库隔离，旧消息不补发。不配置 MQ 时保留上述直接路径。详见 [ADR 006](decisions/0006-transactional-outbox-rabbitmq.md) 与 [关键流程](learning/v0.3-outbox-rabbitmq.md)。
 
 ## HTTP API
 

@@ -17,10 +17,16 @@ if ($Mode -eq 'Test' -and $config.TEST_DATABASE_URL -eq $config.DATABASE_URL) {
 }
 $oldValue = [Environment]::GetEnvironmentVariable($name, 'Process')
 $oldRequire = $env:PULSE_REQUIRE_POSTGRES_TESTS
+$oldMqUrl = $env:PULSE_AMQP_URL
+$oldMqQueue = $env:PULSE_MQ_QUEUE
+$oldTestMq = $env:TEST_AMQP_URL
+$oldRequireMq = $env:PULSE_REQUIRE_MQ_TESTS
 Push-Location $root
 try {
     [Environment]::SetEnvironmentVariable($name, $config[$name], 'Process')
     if ($Mode -eq 'Run') {
+        if ($config.ContainsKey('PULSE_AMQP_URL')) { $env:PULSE_AMQP_URL = $config.PULSE_AMQP_URL }
+        if ($config.ContainsKey('PULSE_MQ_QUEUE')) { $env:PULSE_MQ_QUEUE = $config.PULSE_MQ_QUEUE }
         Push-Location (Join-Path $root 'frontend')
         try {
             if (-not (Test-Path -LiteralPath 'node_modules')) {
@@ -33,11 +39,17 @@ try {
         go run ./cmd/pulseim
     } else {
         $env:PULSE_REQUIRE_POSTGRES_TESTS = '1'
+        if ($config.ContainsKey('TEST_AMQP_URL')) { $env:TEST_AMQP_URL = $config.TEST_AMQP_URL }
+        if ($env:TEST_AMQP_URL) { $env:PULSE_REQUIRE_MQ_TESTS = '1' }
         go test -v -count=1 ./...
     }
     if ($LASTEXITCODE -ne 0) { throw "PulseIM $Mode failed (exit $LASTEXITCODE)." }
 } finally {
     [Environment]::SetEnvironmentVariable($name, $oldValue, 'Process')
     $env:PULSE_REQUIRE_POSTGRES_TESTS = $oldRequire
+    $env:PULSE_AMQP_URL = $oldMqUrl
+    $env:PULSE_MQ_QUEUE = $oldMqQueue
+    $env:TEST_AMQP_URL = $oldTestMq
+    $env:PULSE_REQUIRE_MQ_TESTS = $oldRequireMq
     Pop-Location
 }

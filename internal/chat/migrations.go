@@ -10,11 +10,15 @@ import (
 //go:embed migrations/0001_room_sequence.sql
 var migrationRoomSequence string
 
+//go:embed migrations/0002_message_outbox.sql
+var migrationMessageOutbox string
+
 var migrations = []struct {
 	version int
 	sql     string
 }{
 	{1, migrationRoomSequence},
+	{2, migrationMessageOutbox},
 }
 
 // All schema changes, including version markers, commit atomically. The

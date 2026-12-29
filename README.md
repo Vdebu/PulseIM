@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.2 第四阶段（实际网络负载测试）
+## 当前阶段：V0.3 第一阶段（Transactional Outbox + RabbitMQ）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -14,6 +14,7 @@
 - PostgreSQL 持久化登录会话、24 小时有效期、跨重启恢复、登录设备列表及独立撤销
 - 房间内独立提交序号、双向分页、活动会话漏消息补齐、持久化已读游标与多端未读同步、双人私聊已读回执
 - 独立 Go WebSocket 负载生成器、HTTP/WS 分位延迟、扇出正确性、数据库连接池和房间锁获取查询指标
+- PostgreSQL Transactional Outbox + RabbitMQ 异步消息通知（可选），发布确认、租约重试、手动 ACK、死信，保留历史补齐
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -75,6 +76,10 @@ go run ./cmd/pulseim
 
 上述密码仅用于本机开发，严禁复用到公网部署。默认监听 127.0.0.1:8080，可使用 PULSE_ADDR 修改地址。首次连接 PostgreSQL 会初始化基础数据表与公开频道。
 
+### 启用 RabbitMQ（可选）
+
+完整 Docker Compose 启用 PostgreSQL 与 RabbitMQ，5672/15672 仅绑定本机。使用现有 Windows PostgreSQL 时，可单独运行 `docker compose up -d rabbitmq`，在 Git 忽略的 .env.local 中配置 PULSE_AMQP_URL 与 PULSE_MQ_QUEUE，再用原有本机脚本启动。具体步骤见 [V0.3 学习档案](docs/learning/v0.3-outbox-rabbitmq.md#3-动手复现独立本机开发环境)。不设置二者仍保留直接推送；停止旧服务后首次启动执行 migration 2，不补发旧历史。不同数据库必须使用隔离队列；不混跑多个网关。启用后 MQ 暂时不可用时已提交消息仍存在，等待后台重试；健康端点只代表进程存活，而非 broker 就绪。
+
 ## 测试
 
 ```powershell
@@ -120,6 +125,7 @@ cmd/pulsebench/          独立网络负载命令行
 internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
 internal/loadtest/       并发压测、事件关联、历史验证与指标统计
+internal/mq/             RabbitMQ 发布确认、消费、死信和重连
 frontend/                Vue 3 + TypeScript、Vite、浏览器端到端测试
 internal/web/            embed 构建后的前端资源与静态 HTTP 服务
 docs/                    架构取舍、迭代和学习路线
@@ -130,12 +136,12 @@ docs/                    架构取舍、迭代和学习路线
 
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
-3. V0.3：RabbitMQ 与 transactional outbox；ACK、NACK、重试、死信、消费者幂等与故障恢复。
+3. V0.3：第一阶段 RabbitMQ 与 Transactional Outbox 已实现；故障验证与边界见开发日志，后续补充 MQ 指标、故障实验与基准对照。
 4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
 
-WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。跨实例推送、可靠外部投递、生产安全与限流尚未实现。不要将本阶段作为公网生产环境使用。
+WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证；跨实例推送、生产安全与限流尚未实现。不要将本阶段作为公网生产环境使用。
 
 详细设计与 API 见 [docs/architecture.md](docs/architecture.md)。
 
@@ -152,6 +158,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.2 持久化登录与设备管理](docs/learning/v0.2-sessions.md) | Cookie、会话哈希、SQL 事务、鉴权边界、会话撤销与 WebSocket |
 | [V0.2 消息顺序与已读](docs/learning/v0.2-sequence-reads.md) | PostgreSQL 锁、连续分页、多端游标竞态、故障注入 |
 | [V0.2 网络压测](docs/learning/v0.2-loadtest.md) | 并发连接、扇出、正确性、百分位、连接池和锁查询 |
+| [V0.3 Outbox 与 RabbitMQ](docs/learning/v0.3-outbox-rabbitmq.md) | 双写原子性、租约、confirm、ACK、重试和死信实验 |
+| [ADR 006：Outbox 与 RabbitMQ](docs/decisions/0006-transactional-outbox-rabbitmq.md) | 设计取舍与可靠性边界 |
 | [ADR 005：建立负载基线](docs/decisions/0005-measure-before-broker.md) | 测量口径、安全隔离以及与消息队列的关系 |
 | [ADR 004：房间序号与已读游标](docs/decisions/0004-room-sequence-read-cursor.md) | 提交顺序、读状态与消息补齐取舍 |
 | [开发日志](docs/development-log.md) | 按时间记录真实问题、修复、测试状态和待办 |
