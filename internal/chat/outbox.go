@@ -97,6 +97,10 @@ func outboxRetryDelay(attempts int64) time.Duration {
 // DispatchOutboxOnce claims one row in a committed SQL statement, then does
 // network IO outside the transaction. A dead worker's lease expires.
 func DispatchOutboxOnce(ctx context.Context, store OutboxStore, pub ConfirmPublisher) (bool, error) {
+	return dispatchOutboxOnce(ctx, store, pub, nil)
+}
+
+func dispatchOutboxOnce(ctx context.Context, store OutboxStore, pub ConfirmPublisher, metrics *DeliveryMetrics) (bool, error) {
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	c, err := store.ClaimOutbox(claimCtx, 30*time.Second)
 	cancel()
@@ -104,23 +108,34 @@ func DispatchOutboxOnce(ctx context.Context, store OutboxStore, pub ConfirmPubli
 		return false, nil
 	}
 	if err != nil {
+		metrics.claimError()
 		return false, err
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	started := time.Now()
 	err = pub.Publish(publishCtx, c.EventID)
+	metrics.publishResult(time.Since(started), err)
 	cancel()
 	settleCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err != nil {
 		// No terminal discard on a transient/ambiguous publish failure.
-		return true, errors.Join(err, store.RetryOutbox(settleCtx, c, outboxRetryDelay(c.Attempts)))
+		settleErr := store.RetryOutbox(settleCtx, c, outboxRetryDelay(c.Attempts))
+		metrics.settleResult(false, settleErr)
+		return true, errors.Join(err, settleErr)
 	}
-	return true, store.MarkOutboxPublished(settleCtx, c)
+	err = store.MarkOutboxPublished(settleCtx, c)
+	metrics.settleResult(true, err)
+	return true, err
 }
 
 func RunOutbox(ctx context.Context, store OutboxStore, pub ConfirmPublisher) {
+	RunOutboxObserved(ctx, store, pub, nil)
+}
+
+func RunOutboxObserved(ctx context.Context, store OutboxStore, pub ConfirmPublisher, metrics *DeliveryMetrics) {
 	for ctx.Err() == nil {
-		worked, err := DispatchOutboxOnce(ctx, store, pub)
+		worked, err := dispatchOutboxOnce(ctx, store, pub, metrics)
 		if ctx.Err() != nil {
 			return
 		}

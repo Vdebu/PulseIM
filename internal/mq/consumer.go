@@ -44,9 +44,14 @@ func pause(ctx context.Context, d time.Duration) bool {
 }
 
 func RunConsumer(ctx context.Context, c Config, handle Handler) {
+	RunConsumerObserved(ctx, c, handle, nil)
+}
+
+func RunConsumerObserved(ctx context.Context, c Config, handle Handler, metrics *chat.DeliveryMetrics) {
 	recent := newRecentEvents(4096)
 	for ctx.Err() == nil {
-		if err := consumeSession(ctx, c, handle, recent); err != nil && ctx.Err() == nil {
+		if err := consumeSession(ctx, c, handle, recent, metrics); err != nil && ctx.Err() == nil {
+			metrics.ConsumerDisconnected()
 			slog.Warn("message consumer disconnected; reconnecting")
 		}
 		if !pause(ctx, time.Second) {
@@ -55,7 +60,7 @@ func RunConsumer(ctx context.Context, c Config, handle Handler) {
 	}
 }
 
-func consumeSession(ctx context.Context, c Config, handle Handler, recent *recentEvents) error {
+func consumeSession(ctx context.Context, c Config, handle Handler, recent *recentEvents, metrics *chat.DeliveryMetrics) error {
 	setup, cancel := context.WithTimeout(ctx, 5*time.Second)
 	s, err := open(setup, c)
 	if err != nil {
@@ -77,6 +82,8 @@ func consumeSession(ctx context.Context, c Config, handle Handler, recent *recen
 	}
 	done := s.guard(ctx)
 	defer done()
+	metrics.ConsumerStarted()
+	defer metrics.ConsumerEnded()
 	for {
 		select {
 		case <-ctx.Done():
@@ -85,24 +92,28 @@ func consumeSession(ctx context.Context, c Config, handle Handler, recent *recen
 			if !ok {
 				return errors.New("AMQP delivery stream closed")
 			}
-			if err = processDelivery(ctx, s, d, handle, recent); err != nil {
+			if err = processDelivery(ctx, s, d, handle, recent, metrics); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-func processDelivery(ctx context.Context, s *session, d amqp.Delivery, handle Handler, recent *recentEvents) error {
+func processDelivery(ctx context.Context, s *session, d amqp.Delivery, handle Handler, recent *recentEvents, metrics *chat.DeliveryMetrics) error {
+	metrics.DeliveryReceived(d.Redelivered)
 	id, valid := decodeEvent(d.Body)
 	var action string
 	switch {
 	case !valid || (d.MessageId != "" && d.MessageId != id):
 		action = "dead"
 	case recent.has(id):
+		metrics.Duplicate()
 		action = "ack"
 	default:
 		work, cancel := context.WithTimeout(ctx, 3*time.Second)
+		started := time.Now()
 		err := handle(work, id)
+		metrics.HandlerResult(time.Since(started), err)
 		cancel()
 		switch {
 		case err == nil:
@@ -126,12 +137,15 @@ func processDelivery(ctx context.Context, s *session, d amqp.Delivery, handle Ha
 	defer cancel()
 	stop := s.guard(ackCtx)
 	defer stop()
+	var err error
 	switch action {
 	case "ack":
-		return d.Ack(false)
+		err = d.Ack(false)
 	case "dead":
-		return d.Nack(false, false)
+		err = d.Nack(false, false)
 	default:
-		return d.Nack(false, true)
+		err = d.Nack(false, true)
 	}
+	metrics.DeliverySettled(action, err)
+	return err
 }

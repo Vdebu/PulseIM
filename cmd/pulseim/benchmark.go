@@ -11,8 +11,7 @@ import (
 // Benchmark diagnostics are never mounted on a normal server. Reject
 // wildcard/public interfaces and non-test databases before opening storage.
 func validateBenchmark(addr, dsn, testDSN string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+	if !isLoopbackListener(addr) {
 		return errors.New("benchmark mode requires a literal loopback PULSE_ADDR")
 	}
 	if dsn == "" {
@@ -53,3 +52,23 @@ func validateBenchmark(addr, dsn, testDSN string) error {
 }
 
 func benchmarkEnabled() bool { return os.Getenv("PULSE_BENCHMARK") == "1" }
+
+func isLoopbackListener(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	return err == nil && net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()
+}
+
+func validateMQBenchmark(raw, testURL, queue string) error {
+	if raw != testURL || raw == "" {
+		return errors.New("MQ benchmark requires PULSE_AMQP_URL equal to TEST_AMQP_URL")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() || u.Port() == "" {
+		return errors.New("MQ benchmark requires explicit literal loopback broker and port")
+	}
+	suffix, ok := strings.CutPrefix(queue, "pulseim.bench.")
+	if !ok || len(suffix) < 8 || strings.ContainsAny(suffix, "./") {
+		return errors.New("MQ benchmark requires an isolated pulseim.bench.<run-id> queue")
+	}
+	return nil
+}

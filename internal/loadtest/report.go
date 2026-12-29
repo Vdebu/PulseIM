@@ -30,13 +30,15 @@ func summarize(values []time.Duration) Latency {
 }
 
 type Peak struct {
-	Samples     int    `json:"samples"`
-	Connections int    `json:"connections"`
-	Goroutines  int    `json:"goroutines"`
-	HeapBytes   uint64 `json:"heap_bytes"`
-	GoSysBytes  uint64 `json:"go_sys_bytes"`
-	DBInUse     int    `json:"db_in_use"`
-	DBOpen      int    `json:"db_open"`
+	Samples         int    `json:"samples"`
+	Connections     int    `json:"connections"`
+	Goroutines      int    `json:"goroutines"`
+	HeapBytes       uint64 `json:"heap_bytes"`
+	GoSysBytes      uint64 `json:"go_sys_bytes"`
+	DBInUse         int    `json:"db_in_use"`
+	DBOpen          int    `json:"db_open"`
+	OutboxPending   int64  `json:"outbox_pending"`
+	OldestPendingMS int64  `json:"oldest_pending_ms"`
 }
 
 func (p *Peak) add(s chat.BenchmarkStats) {
@@ -45,6 +47,10 @@ func (p *Peak) add(s chat.BenchmarkStats) {
 	p.Goroutines = max(p.Goroutines, s.Goroutines)
 	p.HeapBytes = max(p.HeapBytes, s.HeapBytes)
 	p.GoSysBytes = max(p.GoSysBytes, s.GoSysBytes)
+	if s.MQ != nil {
+		p.OutboxPending = max(p.OutboxPending, s.MQ.Backlog.Pending)
+		p.OldestPendingMS = max(p.OldestPendingMS, s.MQ.Backlog.OldestPendingMS)
+	}
 	if s.DB != nil {
 		p.DBInUse = max(p.DBInUse, s.DB.InUse)
 		p.DBOpen = max(p.DBOpen, s.DB.Open)
@@ -71,6 +77,7 @@ type Report struct {
 	SetupSeconds                float64             `json:"setup_seconds"`
 	WriteSeconds                float64             `json:"write_seconds"`
 	ObservationSeconds          float64             `json:"observation_seconds"`
+	MQSettlementSeconds         float64             `json:"mq_settlement_seconds,omitempty"`
 	Accepted                    int                 `json:"accepted"`
 	Failed                      int                 `json:"failed"`
 	ExpectedDeliveries          int                 `json:"expected_deliveries"`

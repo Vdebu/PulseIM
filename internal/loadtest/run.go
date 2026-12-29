@@ -51,13 +51,18 @@ func Run(ctx context.Context, cfg Config) (report Report, err error) {
 	if report.Idle, err = r.snapshot(ctx); err != nil {
 		return report, fmt.Errorf("benchmark diagnostics unavailable (start dedicated server): %w", err)
 	}
-	if report.Idle.Mode != "memory" && report.Idle.Mode != "postgres" {
+	if report.Idle.Mode != "memory" && report.Idle.Mode != "postgres" && report.Idle.Mode != "postgres-mq" {
 		return report, errors.New("unknown diagnostics mode")
 	}
 	if report.Idle.Connections != 0 || report.Idle.Pending != 0 {
 		return report, errors.New("benchmark requires a fresh server with no connected clients")
 	}
 	report.Mode = report.Idle.Mode
+	if report.Mode == "postgres-mq" {
+		if report.Idle, err = r.awaitMQ(ctx, 0, 10*time.Second); err != nil {
+			return report, err
+		}
+	}
 	setupStarted := time.Now()
 	if err = r.setup(ctx); err != nil {
 		return report, fmt.Errorf("setup: %w", err)
@@ -117,7 +122,16 @@ wait:
 	report.ObservationSeconds = time.Since(start).Seconds()
 	stopSample()
 	sampleWG.Wait()
-	if report.End, err = r.snapshot(ctx); err != nil {
+	if report.Mode == "postgres-mq" {
+		settling := time.Now()
+		if report.End, err = r.awaitMQ(ctx, uint64(cfg.Messages), 5*time.Second); err != nil {
+			report.MetricsErrors++
+		}
+		report.MQSettlementSeconds = time.Since(settling).Seconds()
+	} else {
+		report.End, err = r.snapshot(ctx)
+	}
+	if err != nil {
 		report.MetricsErrors++
 	} else {
 		report.Peak.add(report.End)
@@ -136,9 +150,12 @@ wait:
 				d.MeanRoomLockQueryMS = d.RoomLockQueryMS / float64(d.RoomLockQueries)
 			}
 			report.DB = d
-		} else if report.Mode == "postgres" {
+		} else if report.Mode != "memory" {
 			report.MetricsErrors++
 		}
+	}
+	if report.Mode == "postgres-mq" && !mqHealthy(report.End.MQ, uint64(cfg.Messages)) {
+		report.MetricsErrors++
 	}
 	r.stopReaders()
 	if report.Cleaned, err = r.awaitConnections(ctx, 0, 5*time.Second); err != nil {
@@ -163,6 +180,36 @@ func (r *runner) snapshot(ctx context.Context) (chat.BenchmarkStats, error) {
 	var s chat.BenchmarkStats
 	err := request(ctx, r.metrics, http.MethodGet, r.base+"/internal/benchmark", nil, http.StatusOK, &s)
 	return s, err
+}
+
+func mqHealthy(s *chat.MQDiagnostics, expected uint64) bool {
+	if s == nil || s.Backlog.Pending != 0 {
+		return false
+	}
+	c := s.Counters
+	return c.ConsumerActive && c.PublishAttempts == expected && c.PublishConfirmed == expected && c.MarkedPublished == expected &&
+		c.Received == expected && c.HandlerSuccess == expected && c.AckSent == expected &&
+		c.PublishFailures == 0 && c.ClaimErrors == 0 && c.SettlementErrors == 0 && c.HandlerFailure == 0 &&
+		c.AckErrors == 0 && c.RequeueSent == 0 && c.DeadLetterRequested == 0 && c.Deduplicated == 0 && c.Redelivered == 0
+}
+
+func (r *runner) awaitMQ(ctx context.Context, expected uint64, limit time.Duration) (chat.BenchmarkStats, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		s, err := r.snapshot(ctx)
+		if err != nil {
+			return s, err
+		}
+		if mqHealthy(s.MQ, expected) {
+			return s, nil
+		}
+		select {
+		case <-ctx.Done():
+			return s, fmt.Errorf("MQ did not reach expected healthy settlement (%d): %w", expected, ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 func (r *runner) awaitConnections(ctx context.Context, n int, limit time.Duration) (chat.BenchmarkStats, error) {

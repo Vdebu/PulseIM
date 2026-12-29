@@ -1,8 +1,10 @@
 package chat
 
 import (
+	"context"
 	"net/http"
 	"runtime"
+	"time"
 )
 
 // BenchmarkStats exposes aggregate, process-local measurements, not session
@@ -17,6 +19,7 @@ type BenchmarkStats struct {
 	OnlineUsers int               `json:"online_users"`
 	Evictions   uint64            `json:"evictions"`
 	DB          *BenchmarkDBStats `json:"db,omitempty"`
+	MQ          *MQDiagnostics    `json:"mq,omitempty"`
 }
 
 type BenchmarkDBStats struct {
@@ -31,6 +34,10 @@ type BenchmarkDBStats struct {
 }
 
 func (s *Server) BenchmarkHandler() http.Handler {
+	return s.DiagnosticsHandler(nil)
+}
+
+func (s *Server) DiagnosticsHandler(metrics *DeliveryMetrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.WriteHeader(http.StatusMethodNotAllowed)
@@ -49,6 +56,18 @@ func (s *Server) BenchmarkHandler() http.Handler {
 		s.hub.mu.Unlock()
 		if pg, ok := s.store.(*PostgresStore); ok {
 			stats.Mode = "postgres"
+			if pg.outbox && metrics != nil {
+				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+				b, err := pg.OutboxBacklog(ctx)
+				cancel()
+				if err != nil {
+					w.Header().Set("Cache-Control", "no-store")
+					http.Error(w, "outbox diagnostics unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				stats.Mode = "postgres-mq"
+				stats.MQ = &MQDiagnostics{Backlog: b, Counters: metrics.Snapshot()}
+			}
 			db := pg.db.Stats()
 			stats.DB = &BenchmarkDBStats{Open: db.OpenConnections, InUse: db.InUse, Idle: db.Idle, MaxOpen: db.MaxOpenConnections, WaitCount: db.WaitCount, WaitNanos: int64(db.WaitDuration), RoomLockQueries: pg.lockQueries.Load(), RoomLockNanos: pg.lockNanos.Load()}
 		}

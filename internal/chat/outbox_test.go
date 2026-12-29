@@ -110,7 +110,8 @@ func TestOutboxRetryAfterFailedConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &testPublisher{failure: errors.New("injected ambiguous confirm")}
-	if worked, err := DispatchOutboxOnce(ctx, s, p); !worked || err == nil {
+	metrics := &DeliveryMetrics{}
+	if worked, err := dispatchOutboxOnce(ctx, s, p, metrics); !worked || err == nil {
 		t.Fatal(worked, err)
 	}
 	var pending bool
@@ -121,14 +122,18 @@ func TestOutboxRetryAfterFailedConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.failure = nil
-	if worked, err := DispatchOutboxOnce(ctx, s, p); !worked || err != nil {
+	if worked, err := dispatchOutboxOnce(ctx, s, p, metrics); !worked || err != nil {
 		t.Fatal(worked, err)
 	}
 	if len(p.ids) != 2 || p.ids[0] != p.ids[1] {
 		t.Fatal("event ID not stable", p.ids)
 	}
-	if worked, err := DispatchOutboxOnce(ctx, s, p); worked || err != nil {
+	if worked, err := dispatchOutboxOnce(ctx, s, p, metrics); worked || err != nil {
 		t.Fatal("confirmed event reclaimed", worked, err)
+	}
+	m := metrics.Snapshot()
+	if m.PublishAttempts != 2 || m.PublishFailures != 1 || m.PublishConfirmed != 1 || m.MarkedPublished != 1 || m.SettlementErrors != 0 {
+		t.Fatal(m)
 	}
 }
 

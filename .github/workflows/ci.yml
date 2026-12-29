@@ -72,6 +72,10 @@ jobs:
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
           cd frontend
           PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e
+      - name: Real RabbitMQ container outage and recovery
+        env:
+          PULSE_CI_RABBIT_CONTAINER: ${{ job.services.rabbitmq.id }}
+        run: go test -race -v -count=1 -tags mqfault ./internal/mq -run '^TestRabbitMQBrokerRestart$' -timeout 4m
       - name: Benchmark network smoke (test database)
         shell: bash
         run: bash scripts/benchmark-ci.sh smoke
@@ -79,3 +83,12 @@ jobs:
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[benchmark]')
         shell: bash
         run: bash scripts/benchmark-ci.sh baseline
+      - name: Benchmark RabbitMQ network smoke
+        env:
+          PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/benchmark-ci.sh mq-smoke
+      - name: Benchmark RabbitMQ direct comparison (explicit commit)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[mq-benchmark]')
+        env:
+          PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/benchmark-ci.sh mq-compare

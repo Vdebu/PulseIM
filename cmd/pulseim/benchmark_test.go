@@ -27,3 +27,21 @@ func TestBenchmarkIsolation(t *testing.T) {
 		})
 	}
 }
+
+func TestMQBenchmarkIsolation(t *testing.T) {
+	const broker = "amqp://pulseim:synthetic@127.0.0.1:5672/"
+	for _, c := range []struct {
+		raw, test, queue string
+		ok               bool
+	}{
+		{broker, broker, "pulseim.bench.abcdef123", true},
+		{broker, "", "pulseim.bench.abcdef123", false},
+		{broker, broker, "pulseim.messages.v1", false},
+		{broker, broker, "pulseim.bench.short", false},
+		{"amqp://u:p@192.0.2.1:5672/", "amqp://u:p@192.0.2.1:5672/", "pulseim.bench.abcdef123", false},
+	} {
+		if e := validateMQBenchmark(c.raw, c.test, c.queue); (e == nil) != c.ok {
+			t.Fatal(c.queue, e)
+		}
+	}
+}

@@ -128,3 +128,10 @@
 - 新增用例实际日志：TestOutboxAtomicityAndLease 0.09s；TestOutboxRetryAfterFailedConfirm 0.07s；TestOutboxRetryBackoff 0.00s；TestEventAndRecentCache 0.00s；TestRabbitMQConfirmReturnRetryAndDeadLetter 1.07s；TestRabbitMQOutboxRecoveryAndPrivateFanout 2.33s。前两项真实 PG 故障注入；确认失败用 fake publisher 模拟不确定结果；后两项真实 RabbitMQ 实验验证 mandatory return、重复事件、临时消费错误、死信与重建 Store/Server 后恢复、私聊隔离。并未执行实际 broker 容器停机、操作系统强杀、磁盘故障或长时压力实验。
 - 已授权 GitHub 连接器同步 master：本地 90ce3a3ac8d2ebbb9159b18c155a51b523443428、远端 28ce39890e74e17a15acccc9097a9b7aa496020c、共同 Git tree 876efa74185149e4b4bda2e075326cf762dc2052。原生 git ls-remote 本次 getaddrinfo thread failed to start，快照同树同步无 force push，未提交本地配置、密码、生成物或旧数据库数据。
 - 下一阶段：实际 RabbitMQ 停机/恢复与积压实验、发布/消费/待发送指标、提高吞吐并与 V0.2 基线对照；之后进入 V0.4 Redis 跨网关。当前仅单网关、单 relay 和 consumer，不能把测试通过等同于生产级高可用和容量证明。
+
+## 2026-12-29 — V0.3 第二阶段：MQ 监控、停机恢复与同口径对照
+
+- 聚合进程计数区分发布尝试/确认/失败、SQL 标记错误、消费处理与 ACK/NACK 命令写入、去重、重入、死信请求、消费会话与断开。pending SQL 单次快照区分 ready/leased/delayed 和最老 pending 年龄；指标不含消息体、账号、令牌、连接串。显式 loopback MQ diagnostics；正常模式不开放。
+- 更新 benchmark harness 与 CI：MQ 模式等待消费者及空积压，真实 WebSocket 全量核对、持久化历史、SQL settlement/ACK 独立确认、250ms 采样队列积压。CI 专用库/队列隔离 8 轮直接/MQ 对照，先用独立小型 smoke 验收。mqfault 构建标签中只允许显式 GitHub Actions service ID 执行真实 graceful docker stop/start、断线期间写入和恢复后完整投递。
+- 本机复现卡点：Docker config/daemon 访问仍受限（Access is denied），原生 git ls-remote getaddrinfo thread failed to start。未修改本机 Docker、PG、凭据、权限。chat/loadtest go vet 及 7 项选定 race 用例通过（新增 20×100 次并发计数、Hub、退避、基准等）；完整真实依赖/容器、浏览器和基准待 CI 检查。尚无本轮实测性能数据。
+- 学习档案：[V0.3 MQ 恢复与基准](learning/v0.3-mq-recovery-benchmark.md)，含指标精确语义、双重确认、诊断安全、变量控制与动手实验。未声称生产级可用性/容量或跨实例路由。

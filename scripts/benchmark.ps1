@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Memory','Postgres')][string]$Mode = 'Postgres',
+    [ValidateSet('Memory','Postgres','RabbitMQ')][string]$Mode = 'Postgres',
     [ValidateRange(1,1000)][int]$Clients = 20,
     [ValidateRange(1,1000)][int]$Writers = 4,
     [ValidateRange(1,1000)][int]$Rooms = 1,
@@ -15,14 +15,17 @@ if ($Writers -gt $Clients -or $Rooms -gt $Writers -or $Rooms -gt $Messages -or (
 }
 $root = Split-Path -Parent $PSScriptRoot
 $dsn = ''
-if ($Mode -eq 'Postgres') {
+if ($Mode -ne 'Memory') {
     $cfg = ConvertFrom-StringData (Get-Content -Raw -LiteralPath (Join-Path $root '.env.local'))
     if (-not $cfg.TEST_DATABASE_URL -or $cfg.TEST_DATABASE_URL -eq $cfg.DATABASE_URL) {
         throw 'A separate TEST_DATABASE_URL is required.'
     }
     $dsn = $cfg.TEST_DATABASE_URL
+    if ($Mode -eq 'RabbitMQ' -and (-not $cfg.TEST_AMQP_URL -or $cfg.TEST_AMQP_URL -eq $cfg.PULSE_AMQP_URL)) {
+        throw 'Dedicated TEST_AMQP_URL distinct from development broker URL required.'
+    }
 }
-$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK')
+$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK','PULSE_AMQP_URL','PULSE_MQ_QUEUE','TEST_AMQP_URL')
 $old = @{}
 foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 $server = $null
@@ -49,6 +52,14 @@ try {
     $env:PULSE_BENCHMARK = '1'
     $env:DATABASE_URL = $dsn
     $env:TEST_DATABASE_URL = $dsn
+    $env:PULSE_AMQP_URL = ''
+    $env:PULSE_MQ_QUEUE = ''
+    if ($Mode -eq 'RabbitMQ') {
+        $env:TEST_AMQP_URL = $cfg.TEST_AMQP_URL
+        $env:PULSE_AMQP_URL = $cfg.TEST_AMQP_URL
+        $env:PULSE_MQ_QUEUE = 'pulseim.bench.' + [guid]::NewGuid().ToString('N')
+    }
+    $expectedMode = if ($Mode -eq 'RabbitMQ') { 'postgres-mq' } else { $Mode.ToLowerInvariant() }
     $server = Start-Process -FilePath $serverExe -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $outDir "$stamp.stdout.log") -RedirectStandardError (Join-Path $outDir "$stamp.stderr.log")
     $base = "http://127.0.0.1:$port"
     $ready = $false
@@ -56,7 +67,7 @@ try {
         if ($server.HasExited) { throw 'Isolated benchmark server exited; inspect local stderr log.' }
         try {
             $metrics = Invoke-RestMethod "$base/internal/benchmark" -TimeoutSec 1
-            if ($metrics.mode -eq $Mode.ToLowerInvariant() -and -not $server.HasExited) { $ready = $true; break }
+            if ($metrics.mode -eq $expectedMode -and -not $server.HasExited) { $ready = $true; break }
         } catch {}
         Start-Sleep -Milliseconds 100
     }

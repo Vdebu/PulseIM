@@ -25,8 +25,8 @@ func main() {
 	mqConfig := mq.Config{URL: os.Getenv("PULSE_AMQP_URL"), Queue: os.Getenv("PULSE_MQ_QUEUE")}
 	queued := mqConfig.URL != ""
 	if queued {
-		if dsn == "" || benchmarkEnabled() {
-			slog.Error("RabbitMQ requires PostgreSQL and is not enabled for baseline benchmark mode")
+		if dsn == "" {
+			slog.Error("RabbitMQ requires PostgreSQL")
 			os.Exit(1)
 		}
 		if err := mqConfig.Validate(); err != nil {
@@ -37,7 +37,18 @@ func main() {
 		slog.Error("PULSE_MQ_QUEUE requires PULSE_AMQP_URL")
 		os.Exit(1)
 	}
+	diagnostics := os.Getenv("PULSE_MQ_DIAGNOSTICS") == "1"
+	if diagnostics && (!queued || !isLoopbackListener(addr)) {
+		slog.Error("MQ diagnostics require queued mode and a literal loopback listener")
+		os.Exit(1)
+	}
 	if benchmarkEnabled() {
+		if queued {
+			if err := validateMQBenchmark(mqConfig.URL, os.Getenv("TEST_AMQP_URL"), mqConfig.Queue); err != nil {
+				slog.Error("unsafe MQ benchmark configuration", "error", err)
+				os.Exit(1)
+			}
+		}
 		if err := validateBenchmark(addr, dsn, os.Getenv("TEST_DATABASE_URL")); err != nil {
 			slog.Error("unsafe benchmark configuration", "error", err)
 			os.Exit(1)
@@ -67,10 +78,15 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	app := chat.NewServer(store)
+	metrics := &chat.DeliveryMetrics{}
 	mux.Handle("/api/", app.Handler())
 	if benchmarkEnabled() {
-		mux.Handle("/internal/benchmark", app.BenchmarkHandler())
+		mux.Handle("/internal/benchmark", app.DiagnosticsHandler(metrics))
 		slog.Info("benchmark diagnostics enabled on loopback")
+	}
+	if diagnostics {
+		mux.Handle("/internal/mq", app.DiagnosticsHandler(metrics))
+		slog.Info("aggregate MQ diagnostics enabled on loopback")
 	}
 	mux.Handle("/", web.Handler())
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
@@ -82,8 +98,8 @@ func main() {
 		// prevent SQL commits or history recovery. No direct-send fallback.
 		pub := mq.NewPublisher(mqConfig)
 		workers.Add(2)
-		go func() { defer workers.Done(); defer pub.Close(); chat.RunOutbox(ctx, pg, pub) }()
-		go func() { defer workers.Done(); mq.RunConsumer(ctx, mqConfig, app.NotifyOutboxMessage) }()
+		go func() { defer workers.Done(); defer pub.Close(); chat.RunOutboxObserved(ctx, pg, pub, metrics) }()
+		go func() { defer workers.Done(); mq.RunConsumerObserved(ctx, mqConfig, app.NotifyOutboxMessage, metrics) }()
 		slog.Info("message outbox and RabbitMQ delivery enabled")
 	}
 	defer func() { stop(); workers.Wait() }()

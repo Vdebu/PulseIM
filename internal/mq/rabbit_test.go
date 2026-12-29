@@ -103,12 +103,13 @@ func TestRabbitMQConfirmReturnRetryAndDeadLetter(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int32
+	metrics := &chat.DeliveryMetrics{}
 	handled := make(chan struct{}, 1)
 	run, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		RunConsumer(run, c, func(_ context.Context, got string) error {
+		RunConsumerObserved(run, c, func(_ context.Context, got string) error {
 			if got != id {
 				return chat.ErrNotFound
 			}
@@ -120,7 +121,7 @@ func TestRabbitMQConfirmReturnRetryAndDeadLetter(t *testing.T) {
 			default:
 			}
 			return nil
-		})
+		}, metrics)
 	}()
 	defer func() { stop(); <-done }()
 	select {
@@ -145,7 +146,7 @@ func TestRabbitMQConfirmReturnRetryAndDeadLetter(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if q.Messages == 1 && main.Messages == 0 {
+		if q.Messages == 1 && main.Messages == 0 && metrics.Snapshot().DeadLetterRequested == 1 {
 			break
 		}
 		if !pause(ctx, 20*time.Millisecond) {
@@ -154,6 +155,10 @@ func TestRabbitMQConfirmReturnRetryAndDeadLetter(t *testing.T) {
 	}
 	if n := calls.Load(); n != 2 {
 		t.Fatal("dedup/retry mismatch", n)
+	}
+	m := metrics.Snapshot()
+	if m.Received != 4 || m.HandlerSuccess != 1 || m.HandlerFailure != 1 || m.Deduplicated != 1 || m.RequeueSent != 1 || m.AckSent != 2 || m.DeadLetterRequested != 1 || m.AckErrors != 0 {
+		t.Fatal(m)
 	}
 }
 
