@@ -20,10 +20,21 @@ export interface Room {
   kind: "channel" | "direct";
   name: string;
 }
+export interface RoomSummary extends Room {
+  latest_seq: number;
+  read_seq: number;
+  unread_count: number;
+  peer_read_seq?: number;
+}
+export interface ReadState {
+  room_id: number;
+  read_seq: number;
+}
 
 export interface Message {
   id: number;
   room_id: number;
+  room_seq: number;
   sender_id: number;
   sender: string;
   client_id: string;
@@ -32,7 +43,9 @@ export interface Message {
 }
 
 export type ChatEvent =
-  { type: "message"; message: Message } | { type: "rooms_changed" };
+  | { type: "message"; message: Message }
+  | { type: "rooms_changed" }
+  | { type: "read_changed"; room_id: number };
 
 export interface Credentials {
   username: string;

@@ -8,6 +8,7 @@ import (
 type Event struct {
 	Type    string   `json:"type"`
 	Message *Message `json:"message,omitempty"`
+	RoomID  int64    `json:"room_id,omitempty"`
 }
 
 type subscriber struct {
@@ -89,6 +90,12 @@ func (h *Hub) disconnect(sessionID int64) {
 	}
 }
 func (h *Hub) publish(e Event, r Room) {
+	h.publishWhere(e, func(uid int64) bool { return roomAllows(r, uid) })
+}
+func (h *Hub) publishToUser(e Event, userID int64) {
+	h.publishWhere(e, func(uid int64) bool { return uid == userID })
+}
+func (h *Hub) publishWhere(e Event, allows func(int64) bool) {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return
@@ -96,7 +103,7 @@ func (h *Hub) publish(e Event, r Room) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for s := range h.clients {
-		if !roomAllows(r, s.uid) {
+		if !allows(s.uid) {
 			continue
 		}
 		select {

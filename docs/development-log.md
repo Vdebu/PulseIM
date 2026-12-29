@@ -92,3 +92,15 @@
 - 学习留档：[V0.2 持久化登录与设备管理](learning/v0.2-sessions.md)、[ADR 003](decisions/0003-persist-opaque-sessions.md)。下一步先定义房间内稳定提交顺序，再设计持久化已读水位和多端同步；随后压力测试及 RabbitMQ/Outbox。未验证跨实例立即撤销、公网生产安全、真实网络容量；本版本为本机学习环境。
 - 本机开发库使用 pulseim_dev 账户只读查询 information_schema.columns，实际确认 sessions 六列 id、user_id、token_hash、user_agent、created_at、expires_at，未查看或打印摘要、Cookie 或密码。
 - 远端验证：[GitHub Actions CI #52230908344](https://github.com/Vdebu/PulseIM/actions/runs/52230908344) 完整 success；Ubuntu + PostgreSQL 16 的 npm ci、Prettier、vue-tsc/Vite、Go vet、race 测试、Go build、Chromium 安装、Browser E2E 及清理全部成功。对应本地 723d7244b1ef316a37f98f13b5e18d5b47176619、远端 9bee60a76dbfc084a8cfbb879acc488f66b0aef9、共同 Git tree 65e7f4343b0ea321c46705f6e7c31f20e98ed8ab。本次原生 Git ls-remote 仍报 Schannel SEC_E_NO_CREDENTIALS；按既定 master 快照分支同步，树 SHA 一致，未强制推送。
+
+## 2026-12-29 — V0.2 第三阶段：房间级消息顺序、补齐、已读回执
+
+- 关键风险（源码分析，而非生产丢消息事故）：PostgreSQL BIGSERIAL 的分配顺序不等于提交顺序；以全局 id 作为前向同步或已读游标可能永久跳过晚提交的较小 ID。新增 rooms.last_seq、messages.room_seq，同一房间 FOR UPDATE 锁贯穿幂等检查、插入、更新计数与提交；回滚或重复请求不消耗 room_seq。不同房间可并发写入，不承诺跨房间和 WebSocket 发布顺序。
+- 新增首个事务化版本迁移及 schema_migrations，advisory lock 串行化启动迁移。在隔离 schema 中测试旧消息跨房间的 id 回填、房间计数和重复执行。不重建旧表，不推断历史提交顺序；新旧服务不得混合写入。
+- 新增 room_reads 和条件 UPSERT、双向历史分页、GET rooms 摘要与 PUT read。自己发送的消息不算未读；读水位必须引用实际已提交消息。私聊双方收到 read_changed 通知并查询对端水位，公开频道阅读状态仅同步给本人多个设备。前向分页旧参数 before 明确拒绝，避免旧全局 id 被误读。
+- Vue 3 + TypeScript：活动会话使用房间独立同步任务和连续 room_seq；WS 是刷新提示，初始化最新页后按 after_seq 追赶，摘要每约 5 秒轮询兜底。视图可见且接近底部时才推进已读；打开会话最新页代表覆盖更早历史的读水位。页面显示真实未读数、私聊已读回执，切换会话时拒绝旧异步响应。
+- 实际卡点：首轮新增内存 ReadState HTTP 测试因测试 fixture 采用了 2 字符用户名而触发 400（注册规则至少 3 字符）；修正为 3 字符前缀。该轮其余 PostgreSQL 新增测试全部通过。本机再次原生 git ls-remote 报 Schannel SEC_E_NO_CREDENTIALS，继续使用已授权 GitHub 连接器并核验 master 快照原有头及 tree，不进行 force push。
+- 本机 PostgreSQL 17.4 严格 `go test -race -v -count=2 ./...` 共 22 项，每项连续两轮 PASS，无 SKIP（总 45.967s）；真实 PG 并发测试 111 条不同消息各重试一次、111 个并发已读请求；房间锁测试观察真实 pg_stat_activity Lock 等待，确认其他房间写入不受阻、未提交不可见、回滚序号不留空洞及提交后下一序号正确。HTTP/WS 测试验证双向游标、权限、防未来游标、公开读事件隔离和重建 PostgreSQL Store 后读水位仍存在。这是正确性回归，不是网络容量/吞吐量压测。
+- Go vet、gofmt、Go build、Prettier、严格 vue-tsc、Vite build 通过；Chrome headless Playwright 2 场景均通过（12.1s / 6.2s，总 19.9s）：原双账号实时聊天、私聊未读数和已读回执、刷新与设备撤销；新故障注入丢弃 65 条 WebSocket 消息通知并阻塞前向分页直到 65 条全部写入，活动会话最终显示 66 条完整历史，Bob 第二设备未读清零，刷新后保持。测试使用临时端口和独立测试库，测试进程已停止。背景标签可见性保护属于实现与代码审查，未独立执行隐藏标签回归。
+- 本机开发库 pulseim 实际升级：确认无 PulseIM 进程运行，使用 pg_dump 制作本地补偿备份（Git 忽略的 bin/pre-room-seq-20261229-132854.dump），pg_restore -l 可读取目录；启动新应用 health=ok，迁移版本 1，room_reads 表存在，序号计数一致的房间异常数为 0。升级前后用户/房间/消息数均为 0/2/0；该库此时没有真实旧消息，旧有非空记录回填由隔离 schema 实验验证。未写入开发账户或聊天数据，未修改旧项目数据库，未打印密码。结束后关闭测试启动的进程。
+- 学习留档：[V0.2 消息顺序与已读](learning/v0.2-sequence-reads.md)、[ADR 004](decisions/0004-room-sequence-read-cursor.md)，含关键源码入口、SQL 并发不变量、取舍及动手实验。下一步先建设可复现网络负载基线，再使用 Transactional Outbox + RabbitMQ 解决数据库提交与外部通知之间的故障窗口；暂未证明网络容量、热点锁吞吐、跨实例投递或公网生产安全。

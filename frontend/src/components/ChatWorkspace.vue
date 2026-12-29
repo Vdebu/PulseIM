@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watch,
+} from "vue";
 import { errorMessage } from "../api";
 import SessionManager from "./SessionManager.vue";
 import type { Room, User } from "../types";
@@ -12,7 +19,9 @@ const {
   presenceFresh,
   active,
   orderedMessages,
-  unread,
+  activeSummary,
+  historyReady,
+  markVisibleRead,
   connected,
   draft,
   error,
@@ -93,11 +102,29 @@ function nearBottom() {
   const h = history.value;
   return !h || h.scrollHeight - h.scrollTop - h.clientHeight < 90;
 }
+function readAtBottom() {
+  if (
+    history.value &&
+    !loadingOlder.value &&
+    document.visibilityState === "visible" &&
+    nearBottom()
+  )
+    void markVisibleRead();
+}
+onMounted(() => {
+  document.addEventListener("visibilitychange", readAtBottom);
+  readAtBottom();
+});
+onBeforeUnmount(() =>
+  document.removeEventListener("visibilitychange", readAtBottom),
+);
+watch([historyReady, activeSummary], readAtBottom, { flush: "post" });
 watch(
   () => active.value?.id,
   async () => {
     await nextTick();
     bottom();
+    readAtBottom();
   },
 );
 watch(
@@ -110,6 +137,7 @@ watch(
     if (!loadingOlder.value && follow) {
       await nextTick();
       bottom();
+      readAtBottom();
     }
   },
   { flush: "pre" },
@@ -202,9 +230,12 @@ async function submitChannel() {
               <span class="room-symbol">{{
                 room.kind === "channel" ? "#" : "◌"
               }}</span><span class="room-label">{{ room.name }}</span>
-              <span v-if="unread.get(room.id)" class="unread">{{
-                unread.get(room.id)
-              }}</span>
+              <span
+                v-if="room.unread_count"
+                class="unread"
+                :aria-label="`${room.unread_count} 条未读`"
+                >{{ room.unread_count > 99 ? "99+" : room.unread_count }}</span
+              >
             </button>
             <p v-if="!group.filtered.length" class="muted-note">
               {{
@@ -287,7 +318,7 @@ async function submitChannel() {
           ♙
         </button>
       </header>
-      <div ref="history" class="history">
+      <div ref="history" class="history" @scroll.passive="readAtBottom">
         <div id="history-inner">
           <button
             v-if="hasMore && orderedMessages.length"
@@ -301,8 +332,16 @@ async function submitChannel() {
             <div class="empty-glyph">
               {{ active?.kind === "channel" ? "#" : "◌" }}
             </div>
-            <h3>{{ active ? "对话从这里开始" : "开始一段对话" }}</h3>
-            <p>发送一条消息，开启交流。</p>
+            <h3>
+              {{
+                active && !historyReady
+                  ? "正在同步消息…"
+                  : active
+                    ? "对话从这里开始"
+                    : "开始一段对话"
+              }}
+            </h3>
+            <p v-if="historyReady">发送一条消息，开启交流。</p>
           </div>
           <template v-for="entry in datedMessages" :key="entry.message.id">
             <div v-if="entry.divider" class="date-marker">
@@ -326,6 +365,19 @@ async function submitChannel() {
                   }}</time>
                 </div>
                 <div class="bubble">{{ entry.message.content }}</div>
+                <small
+                  v-if="
+                    active?.kind === 'direct' &&
+                    entry.message.sender_id === me.id &&
+                    activeSummary?.peer_read_seq !== undefined
+                  "
+                  class="receipt"
+                  >{{
+                    activeSummary.peer_read_seq >= entry.message.room_seq
+                      ? "已读"
+                      : "未读"
+                  }}</small
+                >
               </div>
             </article>
           </template>

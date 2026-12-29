@@ -541,6 +541,11 @@ dialog input {
   border-color: #cce9dd;
   border-radius: 13px 2px 13px 13px;
 }
+.receipt {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
 .composer-area {
   background: #fff;
   padding: 16px 26px 20px;

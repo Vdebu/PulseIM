@@ -45,6 +45,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/direct", s.auth(s.direct))
 	m.HandleFunc("GET /api/rooms/{id}/messages", s.auth(s.history))
 	m.HandleFunc("POST /api/rooms/{id}/messages", s.auth(s.send))
+	m.HandleFunc("PUT /api/rooms/{id}/read", s.auth(s.markRead))
 	m.HandleFunc("GET /api/ws", s.auth(s.socket))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -77,6 +78,8 @@ func storageError(w http.ResponseWriter, err error) {
 		fail(w, 404, "not found")
 	case errors.Is(err, ErrConflict):
 		fail(w, 409, "already exists or conflicting request")
+	case errors.Is(err, ErrInvalidCursor):
+		fail(w, 400, "invalid message cursor")
 	default:
 		slog.Error("store error", "error", err)
 		fail(w, 500, "internal server error")
@@ -221,14 +224,25 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, u User, _ Sessi
 	if !ok {
 		return
 	}
-	before := int64(0)
-	if raw := r.URL.Query().Get("before"); raw != "" {
+	q := r.URL.Query()
+	if q.Has("before") || (q.Has("before_seq") && q.Has("after_seq")) {
+		fail(w, 400, "use either before_seq or after_seq")
+		return
+	}
+	cursor := int64(0)
+	forward := q.Has("after_seq")
+	if q.Has("before_seq") || forward {
+		key := "before_seq"
+		if forward {
+			key = "after_seq"
+		}
+		raw := q.Get(key)
 		v, e := strconv.ParseInt(raw, 10, 64)
-		if e != nil || v <= 0 {
+		if e != nil || v < 0 || (!forward && v == 0) || len(q[key]) != 1 {
 			fail(w, 400, "invalid cursor")
 			return
 		}
-		before = v
+		cursor = v
 	}
 	limit := 50
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -239,12 +253,44 @@ func (s *Server) history(w http.ResponseWriter, r *http.Request, u User, _ Sessi
 		}
 		limit = v
 	}
-	msgs, err := s.store.History(r.Context(), room.ID, before, limit)
+	var msgs []Message
+	var err error
+	if forward {
+		msgs, err = s.store.HistoryAfter(r.Context(), room.ID, cursor, limit)
+	} else {
+		msgs, err = s.store.History(r.Context(), room.ID, cursor, limit)
+	}
 	if err != nil {
 		storageError(w, err)
 		return
 	}
 	writeJSON(w, 200, msgs)
+}
+func (s *Server) markRead(w http.ResponseWriter, r *http.Request, u User, _ Session) {
+	room, ok := s.authorizedRoom(w, r, u)
+	if !ok {
+		return
+	}
+	var req struct {
+		ReadSeq int64 `json:"read_seq"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	state, advanced, err := s.store.MarkRead(r.Context(), room.ID, u.ID, req.ReadSeq)
+	if err != nil {
+		storageError(w, err)
+		return
+	}
+	if advanced {
+		event := Event{Type: "read_changed", RoomID: room.ID}
+		if room.Kind == "direct" {
+			s.hub.publish(event, room)
+		} else {
+			s.hub.publishToUser(event, u.ID)
+		}
+	}
+	writeJSON(w, 200, state)
 }
 func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	room, ok := s.authorizedRoom(w, r, u)

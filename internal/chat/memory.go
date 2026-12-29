@@ -12,6 +12,7 @@ type MemoryStore struct {
 	users                           map[int64]User
 	rooms                           map[int64]Room
 	messages                        map[int64][]Message
+	reads                           map[[2]int64]int64
 	sessions                        map[string]Session
 	nextSession                     int64
 	nextUser, nextRoom, nextMessage int64
@@ -23,7 +24,7 @@ func NewMemoryStore() *MemoryStore {
 			1: {ID: 1, Kind: "channel", Name: "general"},
 			2: {ID: 2, Kind: "channel", Name: "development"},
 		},
-		messages: make(map[int64][]Message), sessions: make(map[string]Session), nextRoom: 2,
+		messages: make(map[int64][]Message), reads: make(map[[2]int64]int64), sessions: make(map[string]Session), nextRoom: 2,
 	}
 }
 
@@ -70,13 +71,28 @@ func (s *MemoryStore) roomView(r Room, uid int64) Room {
 	}
 	return r
 }
-func (s *MemoryStore) ListRooms(_ context.Context, uid int64) ([]Room, error) {
+func (s *MemoryStore) ListRooms(_ context.Context, uid int64) ([]RoomSummary, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]Room, 0)
+	out := make([]RoomSummary, 0)
 	for _, r := range s.rooms {
 		if roomAllows(r, uid) {
-			out = append(out, s.roomView(r, uid))
+			read := s.reads[[2]int64{r.ID, uid}]
+			summary := RoomSummary{Room: s.roomView(r, uid), LatestSeq: int64(len(s.messages[r.ID])), ReadSeq: read}
+			for _, m := range s.messages[r.ID] {
+				if m.Seq > read && m.SenderID != uid {
+					summary.Unread++
+				}
+			}
+			if r.Kind == "direct" {
+				for _, peer := range r.Members {
+					if peer != uid {
+						seq := s.reads[[2]int64{r.ID, peer}]
+						summary.PeerReadSeq = &seq
+					}
+				}
+			}
+			out = append(out, summary)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -126,7 +142,7 @@ func (s *MemoryStore) History(_ context.Context, rid, before int64, limit int) (
 	msgs := s.messages[rid]
 	out := make([]Message, 0, limit)
 	for i := len(msgs) - 1; i >= 0 && len(out) < limit; i-- {
-		if before == 0 || msgs[i].ID < before {
+		if before == 0 || msgs[i].Seq < before {
 			out = append(out, msgs[i])
 		}
 	}
@@ -134,6 +150,37 @@ func (s *MemoryStore) History(_ context.Context, rid, before int64, limit int) (
 		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
+}
+func (s *MemoryStore) HistoryAfter(_ context.Context, rid, after int64, limit int) ([]Message, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Message, 0, limit)
+	for _, m := range s.messages[rid] {
+		if m.Seq > after {
+			out = append(out, m)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out, nil
+}
+func (s *MemoryStore) MarkRead(_ context.Context, rid, uid, seq int64) (ReadState, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.rooms[rid]
+	if !ok || !roomAllows(r, uid) {
+		return ReadState{}, false, ErrNotFound
+	}
+	if seq <= 0 || seq > int64(len(s.messages[rid])) {
+		return ReadState{}, false, ErrInvalidCursor
+	}
+	key := [2]int64{rid, uid}
+	advanced := seq > s.reads[key]
+	if advanced {
+		s.reads[key] = seq
+	}
+	return ReadState{RoomID: rid, ReadSeq: s.reads[key]}, advanced, nil
 }
 func (s *MemoryStore) SaveMessage(_ context.Context, rid int64, u User, clientID, content string) (Message, bool, error) {
 	s.mu.Lock()
@@ -151,7 +198,7 @@ func (s *MemoryStore) SaveMessage(_ context.Context, rid int64, u User, clientID
 		}
 	}
 	s.nextMessage++
-	m := Message{ID: s.nextMessage, RoomID: rid, SenderID: u.ID, Sender: u.Username, ClientID: clientID, Content: content, CreatedAt: time.Now().UTC()}
+	m := Message{ID: s.nextMessage, RoomID: rid, Seq: int64(len(s.messages[rid])) + 1, SenderID: u.ID, Sender: u.Username, ClientID: clientID, Content: content, CreatedAt: time.Now().UTC()}
 	s.messages[rid] = append(s.messages[rid], m)
 	return m, true, nil
 }

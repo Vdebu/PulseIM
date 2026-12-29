@@ -62,12 +62,23 @@ test("two accounts exchange private messages; online survives one device closing
     await a.getByLabel("消息内容").fill(content);
     await a.getByRole("button", { name: "发送" }).click();
     await expect(a.getByText(content, { exact: true })).toBeVisible();
+    const bobRoom = b
+      .getByRole("complementary", { name: "会话列表" })
+      .getByRole("button", { name: new RegExp(alice) });
+    const receipt = a
+      .locator("article.message")
+      .filter({ has: a.getByText(content, { exact: true }) })
+      .locator(".receipt");
+    await expect(bobRoom.getByLabel("1 条未读")).toBeVisible();
+    await expect(receipt).toHaveText("未读");
     // Bob opens the direct room first, receives a second message in real time.
     await aliceContact.click();
     await expect(
       b.getByRole("heading", { name: alice, exact: true }),
     ).toBeVisible();
     await expect(b.getByText(content, { exact: true })).toBeVisible();
+    await expect(receipt).toHaveText("已读");
+    await expect(bobRoom.getByLabel("1 条未读")).toHaveCount(0);
     const realtime = "realtime " + suffix;
     await a.getByLabel("消息内容").fill(realtime);
     await a.getByRole("button", { name: "发送" }).click();
@@ -102,5 +113,97 @@ test("two accounts exchange private messages; online survives one device closing
     await expect(aliceContact).toContainText("离线");
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+test("missed WebSocket messages recover across pages and read state syncs across devices", async ({
+  browser,
+  baseURL,
+}) => {
+  const suffix = Date.now().toString(36);
+  const contexts = await Promise.all(
+    [0, 1, 2].map(() => browser.newContext({ baseURL })),
+  );
+  try {
+    const [a, b, b2] = await Promise.all(contexts.map((c) => c.newPage()));
+    if (!a || !b || !b2) throw new Error("Browser contexts missing");
+    const alice = "gap_a_" + suffix;
+    const bob = "gap_b_" + suffix;
+    // Drop message notifications without altering the server or database.
+    // Room summaries must detect the gap even while the socket appears open.
+    let dropped = 0;
+    await b.routeWebSocket("**/api/ws", (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((raw) => {
+        const event = JSON.parse(String(raw)) as { type: string };
+        if (event.type === "message") dropped++;
+        else ws.send(raw);
+      });
+    });
+    await authenticate(a, alice, true);
+    await authenticate(b, bob, true);
+    await authenticate(b2, bob, false);
+    const bUser = await b.request.get("/api/me");
+    const { id: bobID } = (await bUser.json()) as { id: number };
+    const created = await a.request.post("/api/direct", {
+      data: { user_id: bobID },
+    });
+    expect(created.ok()).toBeTruthy();
+    const { id: roomID } = (await created.json()) as { id: number };
+    const send = async (i: number) => {
+      const response = await a.request.post(`/api/rooms/${roomID}/messages`, {
+        data: { client_id: `gap_test_${i}`, content: `Gap ${i} ${suffix}` },
+      });
+      expect(response.status()).toBe(201);
+    };
+    const room = (page: Page) =>
+      page
+        .getByRole("complementary", { name: "会话列表" })
+        .getByRole("button", { name: new RegExp(alice) });
+    await send(0);
+    await room(b).click();
+    await expect(b.getByText(`Gap 0 ${suffix}`, { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const response = await b.request.get("/api/rooms");
+        const rooms = (await response.json()) as {
+          id: number;
+          read_seq: number;
+        }[];
+        return rooms.find((r) => r.id === roomID)?.read_seq;
+      })
+      .toBe(1);
+    await expect(room(b2).getByLabel("1 条未读")).toHaveCount(0);
+    // Keep the first forward request pending until all 65 writes are durable.
+    // This makes the >50 gap deterministic instead of relying on timing.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await b.route(
+      `**/api/rooms/${roomID}/messages?limit=50&after_seq=*`,
+      async (route) => {
+        await gate;
+        await route.continue();
+      },
+    );
+    try {
+      for (let i = 1; i <= 65; i++) await send(i);
+      await expect(room(b2).getByLabel("65 条未读")).toBeVisible();
+      await expect.poll(() => dropped).toBeGreaterThanOrEqual(65);
+    } finally {
+      release();
+    }
+    await expect(b.getByText(`Gap 1 ${suffix}`, { exact: true })).toBeVisible();
+    await expect(
+      b.getByText(`Gap 65 ${suffix}`, { exact: true }),
+    ).toBeVisible();
+    await expect(b.locator("article.message")).toHaveCount(66);
+    await expect(room(b2).locator(".unread")).toHaveCount(0);
+    await b2.reload();
+    await expect(room(b2)).toBeVisible();
+    await expect(room(b2).locator(".unread")).toHaveCount(0);
+  } finally {
+    await Promise.all(contexts.map((c) => c.close()));
   }
 });

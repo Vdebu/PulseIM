@@ -3,7 +3,9 @@ import type {
   Credentials,
   LoginSession,
   Message,
+  ReadState,
   Room,
+  RoomSummary,
   User,
 } from "./types";
 
@@ -57,13 +59,17 @@ export const chatApi = {
     request<{ ok: boolean }>(`/sessions/${id}`, "DELETE"),
   contacts: (signal?: AbortSignal) =>
     request<Contact[]>("/users", "GET", undefined, signal),
-  rooms: () => request<Room[]>("/rooms"),
+  rooms: () => request<RoomSummary[]>("/rooms"),
   createRoom: (name: string) => request<Room>("/rooms", "POST", { name }),
   direct: (user_id: number) => request<Room>("/direct", "POST", { user_id }),
   history: (id: number, before?: number) =>
     request<Message[]>(
-      `/rooms/${id}/messages?limit=50${before === undefined ? "" : `&before=${before}`}`,
+      `/rooms/${id}/messages?limit=50${before === undefined ? "" : `&before_seq=${before}`}`,
     ),
+  historyAfter: (id: number, after: number) =>
+    request<Message[]>(`/rooms/${id}/messages?limit=50&after_seq=${after}`),
+  markRead: (id: number, read_seq: number) =>
+    request<ReadState>(`/rooms/${id}/read`, "PUT", { read_seq }),
   send: (id: number, content: string, client_id: string) =>
     request<Message>(`/rooms/${id}/messages`, "POST", { content, client_id }),
 };

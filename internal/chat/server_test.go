@@ -139,7 +139,7 @@ func exerciseHTTP(t *testing.T, store Store, suffix string) {
 	if len(history) != 1 || history[0].Content != "second" {
 		t.Fatal("latest cursor incorrect")
 	}
-	a.request(t, "GET", fmt.Sprintf("%s?before=%d&limit=1", path, history[0].ID), nil, 200, &history)
+	a.request(t, "GET", fmt.Sprintf("%s?before_seq=%d&limit=1", path, history[0].Seq), nil, 200, &history)
 	if len(history) != 1 || history[0].ID != original.ID {
 		t.Fatal("older cursor incorrect")
 	}

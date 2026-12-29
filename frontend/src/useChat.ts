@@ -6,22 +6,33 @@ import type {
   Credentials,
   Message,
   Room,
+  RoomSummary,
   User,
 } from "./types";
 
 type Retry = { room: number; content: string; key: string };
+type RoomSync = {
+  room: number;
+  ready: boolean;
+  seq: number;
+  running: boolean;
+  dirty: boolean;
+};
 
 export function useChat() {
   const me = ref<User | null>(null);
-  const rooms = ref<Room[]>([]);
+  const rooms = ref<RoomSummary[]>([]);
   const contacts = ref<Contact[]>([]);
   const presenceFresh = ref(false);
   const active = ref<Room | null>(null);
   const messages = ref(new Map<number, Message>());
-  const unread = ref(new Map<number, number>());
   const orderedMessages = computed(() =>
-    [...messages.value.values()].sort((a, b) => a.id - b.id),
+    [...messages.value.values()].sort((a, b) => a.room_seq - b.room_seq),
   );
+  const activeSummary = computed(() =>
+    rooms.value.find((r) => r.id === active.value?.id),
+  );
+  const historyReady = ref(false);
   const connected = ref(false);
   const draft = ref("");
   const error = ref("");
@@ -38,6 +49,11 @@ export function useChat() {
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let contactTimer: ReturnType<typeof setInterval> | undefined;
   let contactController: AbortController | null = null;
+  let roomSync: RoomSync | null = null;
+  let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  let summaryTimer: ReturnType<typeof setTimeout> | undefined;
+  const readInFlight = new Map<number, number>();
+  const readAcknowledged = new Map<number, number>();
 
   function report(cause: unknown) {
     error.value = errorMessage(cause);
@@ -52,6 +68,14 @@ export function useChat() {
     contactRequest++;
     clearInterval(contactTimer);
     clearTimeout(reconnectTimer);
+    clearTimeout(historyTimer);
+    clearTimeout(summaryTimer);
+    historyTimer = undefined;
+    summaryTimer = undefined;
+    roomSync = null;
+    historyReady.value = false;
+    readInFlight.clear();
+    readAcknowledged.clear();
     contactController?.abort();
     contactController = null;
     const old = socket;
@@ -64,7 +88,6 @@ export function useChat() {
     presenceFresh.value = false;
     active.value = null;
     messages.value.clear();
-    unread.value.clear();
     draft.value = "";
     error.value = "";
     retry = null;
@@ -98,32 +121,111 @@ export function useChat() {
     }
   }
 
-  async function refreshHistory(initial = false) {
-    const room = active.value;
-    if (!room) return;
-    const epoch = roomEpoch;
-    const result = await chatApi.history(room.id);
-    if (epoch !== roomEpoch) return;
-    merge(result);
-    if (initial || messages.value.size <= 50)
-      hasMore.value = result.length === 50;
+  // The socket is an invalidation signal; only committed history establishes
+  // a contiguous forward cursor. Each selection has its own isolated job.
+  async function syncHistory(job: RoomSync) {
+    if (job !== roomSync || job.running) return;
+    job.running = true;
+    job.dirty = false;
+    try {
+      if (!job.ready) {
+        const page = await chatApi.history(job.room);
+        if (job !== roomSync) return;
+        merge(page);
+        job.seq = page.at(-1)?.room_seq ?? 0;
+        hasMore.value = (page[0]?.room_seq ?? 1) > 1;
+        job.ready = true;
+        historyReady.value = true;
+      }
+      // Bound each job so an active room cannot monopolize the UI.
+      for (let i = 0; i < 10; i++) {
+        const page = await chatApi.historyAfter(job.room, job.seq);
+        if (job !== roomSync) return;
+        if (page.some((item, index) => item.room_seq !== job.seq + index + 1))
+          throw new Error("消息序号不连续，请重试同步");
+        if (page.length) {
+          job.seq = page.at(-1)!.room_seq;
+          merge(page);
+        }
+        if (page.length < 50) return;
+      }
+      job.dirty = true;
+    } catch (cause) {
+      if (job === roomSync) report(cause);
+    } finally {
+      job.running = false;
+      if (job === roomSync && job.dirty) scheduleHistory();
+    }
+  }
+  function scheduleHistory() {
+    const job = roomSync;
+    if (!job) return;
+    if (job.running) {
+      job.dirty = true;
+      return;
+    }
+    if (historyTimer !== undefined) return;
+    historyTimer = setTimeout(() => {
+      historyTimer = undefined;
+      void syncHistory(job);
+    }, 80);
+  }
+  function scheduleRooms() {
+    if (summaryTimer !== undefined || !me.value) return;
+    const epoch = sessionEpoch;
+    summaryTimer = setTimeout(() => {
+      summaryTimer = undefined;
+      void refreshRooms().catch((cause) => {
+        if (epoch === sessionEpoch) report(cause);
+      });
+    }, 100);
+  }
+  // Called by the view only after rendering, while visible at the bottom.
+  async function markVisibleRead() {
+    const job = roomSync;
+    if (!job?.ready || !job.seq || !me.value) return;
+    const id = job.room;
+    const seq = job.seq;
+    const stored = Math.max(
+      activeSummary.value?.read_seq ?? 0,
+      readAcknowledged.get(id) ?? 0,
+    );
+    if (seq <= stored || readInFlight.has(id)) return;
+    const epoch = sessionEpoch;
+    readInFlight.set(id, seq);
+    try {
+      const state = await chatApi.markRead(id, seq);
+      if (epoch !== sessionEpoch) return;
+      readAcknowledged.set(id, state.read_seq);
+      scheduleRooms();
+    } catch (cause) {
+      if (epoch === sessionEpoch) report(cause);
+    } finally {
+      if (epoch === sessionEpoch) readInFlight.delete(id);
+    }
   }
 
   async function selectRoom(room: Room) {
-    const epoch = ++roomEpoch;
+    ++roomEpoch;
+    clearTimeout(historyTimer);
+    historyTimer = undefined;
+    const job = {
+      room: room.id,
+      ready: false,
+      seq: 0,
+      running: false,
+      dirty: false,
+    };
+    roomSync = job;
+    historyReady.value = false;
     active.value = room;
     messages.value.clear();
-    unread.value.delete(room.id);
     hasMore.value = false;
     loadingOlder.value = false;
     draft.value = "";
     retry = null;
     error.value = "";
-    try {
-      await refreshHistory(true);
-    } catch (cause) {
-      if (epoch === roomEpoch) report(cause);
-    }
+    await syncHistory(job);
   }
 
   async function refreshRooms() {
@@ -132,6 +234,11 @@ export function useChat() {
     const result = await chatApi.rooms();
     if (session !== sessionEpoch || request !== roomRequest) return;
     rooms.value = result;
+    if (
+      roomSync &&
+      (!roomSync.ready || (activeSummary.value?.latest_seq ?? 0) > roomSync.seq)
+    )
+      scheduleHistory();
     const first = result[0];
     if (!active.value && first && !navigating.value) await selectRoom(first);
   }
@@ -148,9 +255,9 @@ export function useChat() {
     ws.onopen = () => {
       if (!current()) return;
       connected.value = true;
-      void refreshRooms().catch(report);
+      scheduleRooms();
       void refreshContacts().catch(() => {});
-      void refreshHistory().catch(report);
+      scheduleHistory();
     };
     ws.onmessage = (event) => {
       if (!current()) return;
@@ -160,19 +267,12 @@ export function useChat() {
       } catch {
         return;
       }
-      if (value.type === "rooms_changed") {
-        void refreshRooms().catch(report);
+      if (value.type === "rooms_changed" || value.type === "read_changed") {
+        scheduleRooms();
       } else if (value.type === "message" && value.message) {
         const item = value.message;
-        if (active.value?.id === item.room_id) merge([item]);
-        else {
-          unread.value.set(
-            item.room_id,
-            (unread.value.get(item.room_id) ?? 0) + 1,
-          );
-          if (!rooms.value.some((room) => room.id === item.room_id))
-            void refreshRooms().catch(report);
-        }
+        if (active.value?.id === item.room_id) scheduleHistory();
+        scheduleRooms();
       }
     };
     ws.onclose = () => {
@@ -202,6 +302,7 @@ export function useChat() {
     void refreshContacts().catch(() => {});
     contactTimer = setInterval(() => {
       void refreshContacts().catch(() => {});
+      scheduleRooms();
     }, 5000);
   }
   async function authenticate(register: boolean, credentials: Credentials) {
@@ -256,10 +357,10 @@ export function useChat() {
     const epoch = roomEpoch;
     loadingOlder.value = true;
     try {
-      const result = await chatApi.history(room.id, oldest.id);
+      const result = await chatApi.history(room.id, oldest.room_seq);
       if (epoch === roomEpoch) {
         merge(result);
-        hasMore.value = result.length === 50;
+        hasMore.value = (result[0]?.room_seq ?? 1) > 1;
       }
     } catch (cause) {
       if (epoch === roomEpoch) report(cause);
@@ -281,12 +382,13 @@ export function useChat() {
     sending.value = true;
     error.value = "";
     try {
-      const result = await chatApi.send(room.id, content, key);
+      await chatApi.send(room.id, content, key);
       if (roomStamp === roomEpoch) {
-        merge([result]);
+        scheduleHistory();
         if (draft.value.trim() === content) draft.value = "";
         retry = null;
       }
+      if (sessionStamp === sessionEpoch) scheduleRooms();
     } catch (cause) {
       if (roomStamp === roomEpoch) report(cause);
     } finally {
@@ -301,7 +403,9 @@ export function useChat() {
     presenceFresh,
     active,
     orderedMessages,
-    unread,
+    activeSummary,
+    historyReady,
+    markVisibleRead,
     connected,
     draft,
     error,

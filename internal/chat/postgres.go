@@ -26,7 +26,7 @@ func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err = db.ExecContext(ctx, schema); err != nil {
+	if err = initializeSchema(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -70,21 +70,26 @@ func (s *PostgresStore) ListUsers(c context.Context) ([]User, error) {
 	return out, rows.Err()
 }
 
-const roomsQuery = `SELECT r.id,r.kind,CASE WHEN r.kind='direct' THEN
+const roomColumns = `SELECT r.id,r.kind,CASE WHEN r.kind='direct' THEN
 COALESCE((SELECT u.username FROM room_members m JOIN users u ON m.user_id=u.id WHERE m.room_id=r.id AND m.user_id<>$1 LIMIT 1),'')
-ELSE r.name END,ARRAY(SELECT m.user_id FROM room_members m WHERE m.room_id=r.id ORDER BY m.user_id)
-FROM rooms r WHERE (r.kind='channel' OR EXISTS(SELECT 1 FROM room_members m WHERE m.room_id=r.id AND m.user_id=$1))`
+ELSE r.name END,ARRAY(SELECT m.user_id FROM room_members m WHERE m.room_id=r.id ORDER BY m.user_id)`
+const roomAccess = `(r.kind='channel' OR EXISTS(SELECT 1 FROM room_members m WHERE m.room_id=r.id AND m.user_id=$1))`
 
-func (s *PostgresStore) ListRooms(c context.Context, uid int64) ([]Room, error) {
-	rows, err := s.db.QueryContext(c, roomsQuery+" ORDER BY r.id", uid)
+func (s *PostgresStore) ListRooms(c context.Context, uid int64) ([]RoomSummary, error) {
+	rows, err := s.db.QueryContext(c, roomColumns+`,
+r.last_seq,COALESCE(rr.read_seq,0),
+(SELECT COUNT(*) FROM messages m WHERE m.room_id=r.id AND m.room_seq>COALESCE(rr.read_seq,0) AND m.sender_id<>$1),
+CASE WHEN r.kind='direct' THEN COALESCE((SELECT p.read_seq FROM room_reads p JOIN room_members pm
+ON pm.room_id=p.room_id AND pm.user_id=p.user_id WHERE p.room_id=r.id AND p.user_id<>$1 LIMIT 1),0) END
+FROM rooms r LEFT JOIN room_reads rr ON rr.room_id=r.id AND rr.user_id=$1 WHERE `+roomAccess+" ORDER BY r.id", uid)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Room{}
+	out := []RoomSummary{}
 	for rows.Next() {
-		var r Room
-		if err = rows.Scan(&r.ID, &r.Kind, &r.Name, pq.Array(&r.Members)); err != nil {
+		var r RoomSummary
+		if err = rows.Scan(&r.ID, &r.Kind, &r.Name, pq.Array(&r.Members), &r.LatestSeq, &r.ReadSeq, &r.Unread, &r.PeerReadSeq); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -93,7 +98,7 @@ func (s *PostgresStore) ListRooms(c context.Context, uid int64) ([]Room, error) 
 }
 func (s *PostgresStore) RoomForUser(c context.Context, rid, uid int64) (Room, error) {
 	var r Room
-	err := s.db.QueryRowContext(c, roomsQuery+" AND r.id=$2", uid, rid).Scan(&r.ID, &r.Kind, &r.Name, pq.Array(&r.Members))
+	err := s.db.QueryRowContext(c, roomColumns+" FROM rooms r WHERE "+roomAccess+" AND r.id=$2", uid, rid).Scan(&r.ID, &r.Kind, &r.Name, pq.Array(&r.Members))
 	return r, dbErr(err)
 }
 func (s *PostgresStore) CreateRoom(c context.Context, n string) (Room, error) {
@@ -136,8 +141,20 @@ func (s *PostgresStore) OpenDM(c context.Context, a, b int64) (Room, error) {
 	return s.RoomForUser(c, rid, a)
 }
 func (s *PostgresStore) History(c context.Context, rid, before int64, limit int) ([]Message, error) {
-	rows, err := s.db.QueryContext(c, `SELECT m.id,m.room_id,m.sender_id,u.username,m.client_id,m.content,m.created_at
-FROM messages m JOIN users u ON m.sender_id=u.id WHERE room_id=$1 AND ($2::bigint=0 OR m.id<$2) ORDER BY m.id DESC LIMIT $3`, rid, before, limit)
+	return s.queryHistory(c, rid, before, limit, false)
+}
+func (s *PostgresStore) HistoryAfter(c context.Context, rid, after int64, limit int) ([]Message, error) {
+	return s.queryHistory(c, rid, after, limit, true)
+}
+func (s *PostgresStore) queryHistory(c context.Context, rid, cursor int64, limit int, forward bool) ([]Message, error) {
+	query := `SELECT m.id,m.room_id,m.room_seq,m.sender_id,u.username,m.client_id,m.content,m.created_at
+FROM messages m JOIN users u ON m.sender_id=u.id WHERE m.room_id=$1 AND `
+	if forward {
+		query += "m.room_seq>$2 ORDER BY m.room_seq ASC LIMIT $3"
+	} else {
+		query += "($2::bigint=0 OR m.room_seq<$2) ORDER BY m.room_seq DESC LIMIT $3"
+	}
+	rows, err := s.db.QueryContext(c, query, rid, cursor, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +162,7 @@ FROM messages m JOIN users u ON m.sender_id=u.id WHERE room_id=$1 AND ($2::bigin
 	out := []Message{}
 	for rows.Next() {
 		var m Message
-		if err = rows.Scan(&m.ID, &m.RoomID, &m.SenderID, &m.Sender, &m.ClientID, &m.Content, &m.CreatedAt); err != nil {
+		if err = rows.Scan(&m.ID, &m.RoomID, &m.Seq, &m.SenderID, &m.Sender, &m.ClientID, &m.Content, &m.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -153,30 +170,48 @@ FROM messages m JOIN users u ON m.sender_id=u.id WHERE room_id=$1 AND ($2::bigin
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
+	if !forward {
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
 	}
 	return out, nil
 }
 func (s *PostgresStore) SaveMessage(c context.Context, rid int64, u User, clientID, content string) (Message, bool, error) {
-	if _, err := s.RoomForUser(c, rid, u.ID); err != nil {
+	tx, err := s.db.BeginTx(c, nil)
+	if err != nil {
 		return Message{}, false, err
 	}
+	defer tx.Rollback()
+	// This row lock is held through COMMIT. A later sequence in this room
+	// cannot be allocated/committed until the previous transaction completes.
+	var last int64
+	err = tx.QueryRowContext(c, "SELECT last_seq FROM rooms r WHERE "+roomAccess+" AND r.id=$2 FOR UPDATE OF r", u.ID, rid).Scan(&last)
+	if err != nil {
+		return Message{}, false, dbErr(err)
+	}
 	m := Message{RoomID: rid, SenderID: u.ID, Sender: u.Username, ClientID: clientID, Content: content}
-	err := s.db.QueryRowContext(c, `INSERT INTO messages(room_id,sender_id,client_id,content) VALUES($1,$2,$3,$4)
-ON CONFLICT(room_id,sender_id,client_id) DO NOTHING RETURNING id,created_at`, rid, u.ID, clientID, content).Scan(&m.ID, &m.CreatedAt)
+	err = tx.QueryRowContext(c, "SELECT id,room_seq,content,created_at FROM messages WHERE room_id=$1 AND sender_id=$2 AND client_id=$3", rid, u.ID, clientID).Scan(&m.ID, &m.Seq, &m.Content, &m.CreatedAt)
 	if err == nil {
-		return m, true, nil
+		if m.Content != content {
+			return Message{}, false, ErrConflict
+		}
+		return m, false, nil // read-only; deferred rollback releases row lock
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Message{}, false, err
 	}
-	err = s.db.QueryRowContext(c, "SELECT id,content,created_at FROM messages WHERE room_id=$1 AND sender_id=$2 AND client_id=$3", rid, u.ID, clientID).Scan(&m.ID, &m.Content, &m.CreatedAt)
+	m.Seq = last + 1
+	err = tx.QueryRowContext(c, `INSERT INTO messages(room_id,room_seq,sender_id,client_id,content,created_at)
+VALUES($1,$2,$3,$4,$5,clock_timestamp()) RETURNING id,created_at`, rid, m.Seq, u.ID, clientID, content).Scan(&m.ID, &m.CreatedAt)
 	if err != nil {
+		return Message{}, false, dbErr(err)
+	}
+	if _, err = tx.ExecContext(c, "UPDATE rooms SET last_seq=$2 WHERE id=$1", rid, m.Seq); err != nil {
 		return Message{}, false, err
 	}
-	if m.Content != content {
-		return Message{}, false, ErrConflict
+	if err = tx.Commit(); err != nil {
+		return Message{}, false, err
 	}
-	return m, false, nil
+	return m, true, nil
 }
