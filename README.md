@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.2 第三阶段（消息顺序、补齐与已读）
+## 当前阶段：V0.2 第四阶段（实际网络负载测试）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -13,6 +13,7 @@
 - 联系人在线状态、多窗口/多设备连接计数、连接断开与重新登录
 - PostgreSQL 持久化登录会话、24 小时有效期、跨重启恢复、登录设备列表及独立撤销
 - 房间内独立提交序号、双向分页、活动会话漏消息补齐、持久化已读游标与多端未读同步、双人私聊已读回执
+- 独立 Go WebSocket 负载生成器、HTTP/WS 分位延迟、扇出正确性、数据库连接池和房间锁获取查询指标
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -99,12 +100,26 @@ Vite 开发服务器代理 HTTP 与 WebSocket 请求到后端，使用终端显�
 
 浏览器端到端测试会注册合成测试账户、写入消息。只对独立测试库启动的后端设置 `PULSE_E2E_URL`，在 frontend 执行 `npm run test:e2e`。首次运行可安装 Chromium：`npx playwright install chromium`；如使用本机 Chrome 设置 `PULSE_E2E_BROWSER=chrome`。CI 自动构建并运行浏览器和后端测试。
 
+### 网络负载基线（Windows PowerShell）
+
+在项目根目录运行（脚本启动并关闭自己创建的独立服务器，动态分配本机端口）：
+
+```powershell
+.\scripts\benchmark.ps1 -Mode Memory -Clients 20 -Writers 4 -Rooms 1 -Messages 100
+.\scripts\benchmark.ps1 -Mode Postgres -Clients 100 -Writers 16 -Rooms 1 -Messages 500
+.\scripts\benchmark.ps1 -Mode Postgres -Clients 100 -Writers 16 -Rooms 8 -Messages 500
+```
+
+PostgreSQL 模式只允许专用本地 `_test` 数据库；测试会保留合成账号/频道/消息，不清空任何数据库。报告保存至 Git 忽略的 `data/benchmarks/`。普通服务不启用诊断接口；生成器只接受显式测试服务和字面量 loopback。所有客户端接收公共频道消息，因此 100 个连接 × 500 消息预期 50,000 次投递。测试报告失败、漏送、重复、断开、持久化历史及资源指标，成功样本的 P95/P99 不能脱离完整性计数解释。Linux CI 包含小规模网络冒烟及显式触发的对照基线。详见 [学习笔记](docs/learning/v0.2-loadtest.md)；实测数字见开发日志，不等于生产容量。
+
 ## 项目结构
 
 ```
 cmd/pulseim/             服务启动、配置、资源生命周期
+cmd/pulsebench/          独立网络负载命令行
 internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
+internal/loadtest/       并发压测、事件关联、历史验证与指标统计
 frontend/                Vue 3 + TypeScript、Vite、浏览器端到端测试
 internal/web/            embed 构建后的前端资源与静态 HTTP 服务
 docs/                    架构取舍、迭代和学习路线
@@ -114,7 +129,7 @@ docs/                    架构取舍、迭代和学习路线
 ## 业务与技术演进
 
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
-2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步已实现；可重复负载测试待实现。
+2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
 3. V0.3：RabbitMQ 与 transactional outbox；ACK、NACK、重试、死信、消费者幂等与故障恢复。
 4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
@@ -136,6 +151,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.2 在线状态与 Vue 前端](docs/learning/v0.2-presence.md) | 长连接生命周期、并发计数、前后端分层及实验 |
 | [V0.2 持久化登录与设备管理](docs/learning/v0.2-sessions.md) | Cookie、会话哈希、SQL 事务、鉴权边界、会话撤销与 WebSocket |
 | [V0.2 消息顺序与已读](docs/learning/v0.2-sequence-reads.md) | PostgreSQL 锁、连续分页、多端游标竞态、故障注入 |
+| [V0.2 网络压测](docs/learning/v0.2-loadtest.md) | 并发连接、扇出、正确性、百分位、连接池和锁查询 |
+| [ADR 005：建立负载基线](docs/decisions/0005-measure-before-broker.md) | 测量口径、安全隔离以及与消息队列的关系 |
 | [ADR 004：房间序号与已读游标](docs/decisions/0004-room-sequence-read-cursor.md) | 提交顺序、读状态与消息补齐取舍 |
 | [开发日志](docs/development-log.md) | 按时间记录真实问题、修复、测试状态和待办 |
 | [ADR 001：HTTP 写入 + WebSocket 推送](docs/decisions/0001-http-write-websocket-delivery.md) | 了解协议取舍 |

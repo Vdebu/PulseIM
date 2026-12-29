@@ -25,6 +25,7 @@ type Hub struct {
 	mu      sync.Mutex
 	clients map[*subscriber]struct{}
 	online  map[int64]int
+	evicted uint64 // cumulative count of full-queue disconnects, guarded by mu
 }
 
 func NewHub() *Hub {
@@ -109,6 +110,7 @@ func (h *Hub) publishWhere(e Event, allows func(int64) bool) {
 		select {
 		case s.queue <- data:
 		default:
+			h.evicted++
 			h.removeLocked(s)
 		}
 	}

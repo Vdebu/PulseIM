@@ -50,3 +50,10 @@ jobs:
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
           cd frontend
           PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e
+      - name: Benchmark network smoke (test database)
+        shell: bash
+        run: bash scripts/benchmark-ci.sh smoke
+      - name: Benchmark baseline (explicit benchmark commit)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[benchmark]')
+        shell: bash
+        run: bash scripts/benchmark-ci.sh baseline

@@ -6,6 +6,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -13,7 +15,11 @@ import (
 //go:embed schema.sql
 var schema string
 
-type PostgresStore struct{ db *sql.DB }
+type PostgresStore struct {
+	db          *sql.DB
+	lockQueries atomic.Uint64
+	lockNanos   atomic.Uint64
+}
 
 func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
 	db, err := sql.Open("postgres", dsn)
@@ -186,7 +192,12 @@ func (s *PostgresStore) SaveMessage(c context.Context, rid int64, u User, client
 	// This row lock is held through COMMIT. A later sequence in this room
 	// cannot be allocated/committed until the previous transaction completes.
 	var last int64
+	lockStarted := time.Now()
 	err = tx.QueryRowContext(c, "SELECT last_seq FROM rooms r WHERE "+roomAccess+" AND r.id=$2 FOR UPDATE OF r", u.ID, rid).Scan(&last)
+	// Includes SQL execution, acquiring the row lock, round trip, and scheduling.
+	// This is an acquisition-query duration, not a pure PostgreSQL lock-wait timer.
+	s.lockNanos.Add(uint64(time.Since(lockStarted)))
+	s.lockQueries.Add(1)
 	if err != nil {
 		return Message{}, false, dbErr(err)
 	}

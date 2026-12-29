@@ -105,3 +105,12 @@
 - 本机开发库 pulseim 实际升级：确认无 PulseIM 进程运行，使用 pg_dump 制作本地补偿备份（Git 忽略的 bin/pre-room-seq-20261229-132854.dump），pg_restore -l 可读取目录；启动新应用 health=ok，迁移版本 1，room_reads 表存在，序号计数一致的房间异常数为 0。升级前后用户/房间/消息数均为 0/2/0；该库此时没有真实旧消息，旧有非空记录回填由隔离 schema 实验验证。未写入开发账户或聊天数据，未修改旧项目数据库，未打印密码。结束后关闭测试启动的进程。
 - 学习留档：[V0.2 消息顺序与已读](learning/v0.2-sequence-reads.md)、[ADR 004](decisions/0004-room-sequence-read-cursor.md)，含关键源码入口、SQL 并发不变量、取舍及动手实验。下一步先建设可复现网络负载基线，再使用 Transactional Outbox + RabbitMQ 解决数据库提交与外部通知之间的故障窗口；暂未证明网络容量、热点锁吞吐、跨实例投递或公网生产安全。
 - 远端验收：[GitHub Actions CI #52456991546](https://github.com/Vdebu/PulseIM/actions/runs/52456991546) 完整 success。Ubuntu + PostgreSQL 16 的 npm ci、Prettier、vue-tsc/Vite、Go vet、race 集成测试、Go build、Chromium 安装、Browser E2E 和清理均通过；日志确认 22 项 Go 测试 PASS，含新迁移、读状态、并发序号和事务边界用例，以及 2 项浏览器测试 PASS（18.2s）。对应本地 1e2a549c18bfd2f932009ec6ec6fda1a5f6d56e8、远端 478a6dcad62ab59eed0f1071f24614d6f1ae0341、共同 Git tree 1b66e6f3cd4ab596fec931c44211b0054fcbde5e。通过 Git Data API 快照同步 master，未强推且本地 main 原始历史保留。
+
+## 2026-12-29 — V0.2 第四阶段：真实 WebSocket 负载基线
+
+- 新增 cmd/pulsebench 与 internal/loadtest，真实注册、独立认证、WebSocket 读循环、并发 HTTP POST，按每条 client_id 与每个连接关联应答/实时事件/最终持久化历史。校验每房间序号连续、丢失、重复、异常、连接清理等不变量。固定总消息数、闭环并发写者，独立服务器进程，setup 时间单独统计。
+- 基准模式显式启用，仅字面量 loopback、专用本机 _test 数据库（DSN 必须匹配且禁止覆盖地址/库）；普通服务不提供诊断接口。客户端限制目标/规模，无代理、禁止 HTTP redirect。脚本为每轮启动与关闭独立服务，选临时端口；本地 JSON 和日志 Git 忽略，不清空测试库。
+- 新增 server runtime、Hub 活跃连接/淘汰、Go DBStats、房间 FOR UPDATE 获取查询累计耗时；后者不是纯锁等待。采样峰值、堆与 Sys 非精确 RSS。P50/P95/P99 按 nearest-rank，必须同时查看成功样本和缺失/失败。新增测试：参数隔离、诊断计数、百分位、真实客户端端到端、提交后抑制通知的故障注入及拒绝普通服务。CI 小规模网络冒烟必须通过，带 [benchmark] 的提交触发内存/真实 PG 基线（100 连接、16 写者、500 消息；PG 1 房间与 8 房间各两轮）。
+- **真实环境卡点**：此次本机沙箱直接 TCP connectex 被权限禁止，新增 TestLoadtestEndToEnd/DetectsMissingDelivery 在诊断请求之前失败；旧 TestHTTPAndWebSocket 同样失败（本机临时 HTTP 端口），TestPostgresIntegration 连接 127.0.0.1:5432 被同样拒绝，pg_isready 返回 no response。并非新功能本身的数据库/网络错误。未改本机数据库、未请求或绕过系统权限；继续使用已授权 GitHub Actions 独立 PostgreSQL 与真实网络验证。原生 git ls-remote 此次 getaddrinfo thread failed to start，沿既定连接器同步。Windows 脚本保留供拥有正常本机网络权限的用户复现，本轮尚未实际运行该脚本的网络路径。
+- 本机 gofmt、go vet、go build ./... 及非网络 race 用例通过，含 benchmark isolation（10 个子场景）、百分位/规模安全检查、Hub 淘汰计数以及旧内存并发测试。完整网络、真实 PostgreSQL、Vue 既有 E2E 和实际基线交由 CI 验收，不将本地失败标为通过。
+- 学习档案：[网络压测](learning/v0.2-loadtest.md)、[ADR 005](decisions/0005-measure-before-broker.md)。后续在同口径下进入 Transactional Outbox 和 RabbitMQ。短时间公共频道闭环并非开放到达率、真实浏览器混合负载、长时间或生产容量测试。
