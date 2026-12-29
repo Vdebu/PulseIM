@@ -110,7 +110,7 @@ Vite 开发服务器代理 HTTP 与 WebSocket 请求到后端，使用终端显�
 .\scripts\benchmark.ps1 -Mode Postgres -Clients 100 -Writers 16 -Rooms 8 -Messages 500
 ```
 
-PostgreSQL 模式只允许专用本地 `_test` 数据库；测试会保留合成账号/频道/消息，不清空任何数据库。报告保存至 Git 忽略的 `data/benchmarks/`。普通服务不启用诊断接口；生成器只接受显式测试服务和字面量 loopback。所有客户端接收公共频道消息，因此 100 个连接 × 500 消息预期 50,000 次投递。测试报告失败、漏送、重复、断开、持久化历史及资源指标，成功样本的 P95/P99 不能脱离完整性计数解释。Linux CI 包含小规模网络冒烟及显式触发的对照基线。详见 [学习笔记](docs/learning/v0.2-loadtest.md)；实测数字见开发日志，不等于生产容量。
+PostgreSQL 模式只允许专用本地 `_test` 数据库；测试会保留合成账号/频道/消息，不清空任何数据库。报告保存至 Git 忽略的 `data/benchmarks/`。普通服务不启用诊断接口；生成器只接受显式测试服务和字面量 loopback。所有客户端接收公共频道消息，因此 100 个连接 × 500 消息预期 50,000 次投递。测试报告失败、漏送、重复、断开、持久化历史及资源指标，成功样本的 P95/P99 不能脱离完整性计数解释。Linux CI 包含小规模网络冒烟及显式触发的对照基线。详见 [学习笔记](docs/learning/v0.2-loadtest.md)；[首轮 CI 基线数据与分析](docs/benchmarks/2026-12-29-ci-baseline.md)记录五轮实测及未归因性能波动，不等于生产容量。
 
 ## 项目结构
 

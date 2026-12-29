@@ -1,0 +1,838 @@
+{
+  "source": {
+    "workflow_run": "https://github.com/Vdebu/PulseIM/actions/runs/52513679176",
+    "job_id": 162465408474,
+    "remote_commit": "ba8f163f8e2118062cb64b01b1efbe103142671e",
+    "local_commit": "0166bf737cb8868814f4ccdb0134e829627944b8",
+    "git_tree": "d1ab4e808895d4163ca36155816a11c744c9004a"
+  },
+  "environment": {
+    "os": "Ubuntu GitHub-hosted runner",
+    "kernel": "Linux 7.0.0-1024-azure x86_64",
+    "cpu": "AMD EPYC 9V45 96-Core Processor (4 visible CPUs)",
+    "memtotal_kib": 16366600,
+    "go": "go1.23.4 linux/amd64",
+    "database": "PostgreSQL 16-alpine CI service",
+    "transport": "loopback; server and generator separate processes, shared host",
+    "notes": "Synthetic workload only. Reports retrieved from CI job log; run IDs omitted, numeric measurements retained."
+  },
+  "reports": [
+    {
+      "label": "smoke",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 6,
+          "writers": 3,
+          "rooms": 2,
+          "messages": 24,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:18.839102319Z",
+        "mode": "postgres",
+        "success": true,
+        "setup_seconds": 0.159762309,
+        "write_seconds": 0.036992184,
+        "observation_seconds": 0.147498584,
+        "accepted": 24,
+        "failed": 0,
+        "expected_deliveries": 144,
+        "verified_deliveries": 144,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 24,
+        "history_mismatches": 0,
+        "accepted_per_second": 648.7857002441381,
+        "verified_deliveries_per_second": 976.2805587340418,
+        "http_latency": {
+          "samples": 24,
+          "p50_ms": 4.102552,
+          "p95_ms": 6.935444,
+          "p99_ms": 9.259039,
+          "max_ms": 9.259039
+        },
+        "delivery_latency": {
+          "samples": 144,
+          "p50_ms": 4.160851,
+          "p95_ms": 7.06496,
+          "p99_ms": 9.367463,
+          "max_ms": 9.374042
+        },
+        "idle": {
+          "mode": "postgres",
+          "goroutines": 8,
+          "heap_bytes": 728328,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 1,
+            "in_use": 0,
+            "idle": 1,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "connected": {
+          "mode": "postgres",
+          "goroutines": 24,
+          "heap_bytes": 1208672,
+          "go_sys_bytes": 7166992,
+          "connections": 6,
+          "pending": 0,
+          "online_users": 6,
+          "evictions": 0,
+          "db": {
+            "open": 3,
+            "in_use": 0,
+            "idle": 3,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "sampled_peak": {
+          "samples": 2,
+          "connections": 6,
+          "goroutines": 24,
+          "heap_bytes": 1611616,
+          "go_sys_bytes": 7166992,
+          "db_in_use": 0,
+          "db_open": 3
+        },
+        "end": {
+          "mode": "postgres",
+          "goroutines": 24,
+          "heap_bytes": 1611616,
+          "go_sys_bytes": 7166992,
+          "connections": 6,
+          "pending": 0,
+          "online_users": 6,
+          "evictions": 0,
+          "db": {
+            "open": 3,
+            "in_use": 0,
+            "idle": 3,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 24,
+            "room_lock_query_ns": 15655257
+          }
+        },
+        "cleaned": {
+          "mode": "postgres",
+          "goroutines": 12,
+          "heap_bytes": 1616688,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 3,
+            "in_use": 0,
+            "idle": 3,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 24,
+            "room_lock_query_ns": 15655257
+          }
+        },
+        "metrics_errors": 0,
+        "evictions": 0,
+        "db_delta": {
+          "pool_wait_count": 0,
+          "pool_wait_ms": 0,
+          "room_lock_queries": 24,
+          "room_lock_query_ms": 15.655257,
+          "mean_room_lock_query_ms": 0.652302375
+        }
+      }
+    },
+    {
+      "label": "memory-hot",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 100,
+          "writers": 16,
+          "rooms": 1,
+          "messages": 500,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:19.289599614Z",
+        "mode": "memory",
+        "success": true,
+        "setup_seconds": 1.339503151,
+        "write_seconds": 0.204990394,
+        "observation_seconds": 0.315689603,
+        "accepted": 500,
+        "failed": 0,
+        "expected_deliveries": 50000,
+        "verified_deliveries": 50000,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 500,
+        "history_mismatches": 0,
+        "accepted_per_second": 2439.138684713197,
+        "verified_deliveries_per_second": 158383.42322600976,
+        "http_latency": {
+          "samples": 500,
+          "p50_ms": 2.03162,
+          "p95_ms": 27.695573,
+          "p99_ms": 42.412043,
+          "max_ms": 87.614141
+        },
+        "delivery_latency": {
+          "samples": 50000,
+          "p50_ms": 10.993033,
+          "p95_ms": 39.195424,
+          "p99_ms": 53.711812,
+          "max_ms": 100.802651
+        },
+        "idle": {
+          "mode": "memory",
+          "goroutines": 7,
+          "heap_bytes": 475256,
+          "go_sys_bytes": 6904848,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0
+        },
+        "connected": {
+          "mode": "memory",
+          "goroutines": 214,
+          "heap_bytes": 3314768,
+          "go_sys_bytes": 11951120,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0
+        },
+        "sampled_peak": {
+          "samples": 3,
+          "connections": 100,
+          "goroutines": 223,
+          "heap_bytes": 5473944,
+          "go_sys_bytes": 16210960,
+          "db_in_use": 0,
+          "db_open": 0
+        },
+        "end": {
+          "mode": "memory",
+          "goroutines": 223,
+          "heap_bytes": 5473944,
+          "go_sys_bytes": 16210960,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0
+        },
+        "cleaned": {
+          "mode": "memory",
+          "goroutines": 23,
+          "heap_bytes": 5476464,
+          "go_sys_bytes": 16210960,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0
+        },
+        "metrics_errors": 0,
+        "evictions": 0
+      }
+    },
+    {
+      "label": "pg-hot-1",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 100,
+          "writers": 16,
+          "rooms": 1,
+          "messages": 500,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:21.986095501Z",
+        "mode": "postgres",
+        "success": true,
+        "setup_seconds": 1.681199828,
+        "write_seconds": 1.283493699,
+        "observation_seconds": 1.3940826610000001,
+        "accepted": 500,
+        "failed": 0,
+        "expected_deliveries": 50000,
+        "verified_deliveries": 50000,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 500,
+        "history_mismatches": 0,
+        "accepted_per_second": 389.56170987793837,
+        "verified_deliveries_per_second": 35865.87897458972,
+        "http_latency": {
+          "samples": 500,
+          "p50_ms": 43.413374,
+          "p95_ms": 73.269712,
+          "p99_ms": 97.660233,
+          "max_ms": 116.630899
+        },
+        "delivery_latency": {
+          "samples": 50000,
+          "p50_ms": 44.133703,
+          "p95_ms": 73.672312,
+          "p99_ms": 97.625291,
+          "max_ms": 117.941378
+        },
+        "idle": {
+          "mode": "postgres",
+          "goroutines": 8,
+          "heap_bytes": 738248,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 1,
+            "in_use": 0,
+            "idle": 1,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "connected": {
+          "mode": "postgres",
+          "goroutines": 215,
+          "heap_bytes": 3261552,
+          "go_sys_bytes": 12278800,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "sampled_peak": {
+          "samples": 7,
+          "connections": 100,
+          "goroutines": 285,
+          "heap_bytes": 5269448,
+          "go_sys_bytes": 16473104,
+          "db_in_use": 16,
+          "db_open": 16
+        },
+        "end": {
+          "mode": "postgres",
+          "goroutines": 224,
+          "heap_bytes": 3533248,
+          "go_sys_bytes": 16473104,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 17150601247
+          }
+        },
+        "cleaned": {
+          "mode": "postgres",
+          "goroutines": 24,
+          "heap_bytes": 3535784,
+          "go_sys_bytes": 16473104,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 17150601247
+          }
+        },
+        "metrics_errors": 0,
+        "evictions": 0,
+        "db_delta": {
+          "pool_wait_count": 0,
+          "pool_wait_ms": 0,
+          "room_lock_queries": 500,
+          "room_lock_query_ms": 17150.601247,
+          "mean_room_lock_query_ms": 34.301202493999995
+        }
+      }
+    },
+    {
+      "label": "pg-split-1",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 100,
+          "writers": 16,
+          "rooms": 8,
+          "messages": 500,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:26.12030325Z",
+        "mode": "postgres",
+        "success": true,
+        "setup_seconds": 1.753026337,
+        "write_seconds": 3.720248137,
+        "observation_seconds": 3.8321523969999998,
+        "accepted": 500,
+        "failed": 0,
+        "expected_deliveries": 50000,
+        "verified_deliveries": 50000,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 500,
+        "history_mismatches": 0,
+        "accepted_per_second": 134.39963722505857,
+        "verified_deliveries_per_second": 13047.497808057555,
+        "http_latency": {
+          "samples": 500,
+          "p50_ms": 42.369952,
+          "p95_ms": 351.600205,
+          "p99_ms": 513.554537,
+          "max_ms": 628.218258
+        },
+        "delivery_latency": {
+          "samples": 50000,
+          "p50_ms": 42.53341,
+          "p95_ms": 352.088904,
+          "p99_ms": 514.169838,
+          "max_ms": 633.204865
+        },
+        "idle": {
+          "mode": "postgres",
+          "goroutines": 8,
+          "heap_bytes": 743944,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 1,
+            "in_use": 0,
+            "idle": 1,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "connected": {
+          "mode": "postgres",
+          "goroutines": 215,
+          "heap_bytes": 3477680,
+          "go_sys_bytes": 12278800,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "sampled_peak": {
+          "samples": 17,
+          "connections": 100,
+          "goroutines": 272,
+          "heap_bytes": 5987184,
+          "go_sys_bytes": 16473104,
+          "db_in_use": 16,
+          "db_open": 16
+        },
+        "end": {
+          "mode": "postgres",
+          "goroutines": 224,
+          "heap_bytes": 3113256,
+          "go_sys_bytes": 16473104,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 24160235670
+          }
+        },
+        "cleaned": {
+          "mode": "postgres",
+          "goroutines": 24,
+          "heap_bytes": 3115792,
+          "go_sys_bytes": 16473104,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 24160235670
+          }
+        },
+        "metrics_errors": 0,
+        "evictions": 0,
+        "db_delta": {
+          "pool_wait_count": 0,
+          "pool_wait_ms": 0,
+          "room_lock_queries": 500,
+          "room_lock_query_ms": 24160.23567,
+          "mean_room_lock_query_ms": 48.32047134
+        }
+      }
+    },
+    {
+      "label": "pg-split-2",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 100,
+          "writers": 16,
+          "rooms": 8,
+          "messages": 500,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:32.808785181Z",
+        "mode": "postgres",
+        "success": true,
+        "setup_seconds": 1.50666875,
+        "write_seconds": 1.06737836,
+        "observation_seconds": 1.177930611,
+        "accepted": 500,
+        "failed": 0,
+        "expected_deliveries": 50000,
+        "verified_deliveries": 50000,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 500,
+        "history_mismatches": 0,
+        "accepted_per_second": 468.4374526761064,
+        "verified_deliveries_per_second": 42447.32205197781,
+        "http_latency": {
+          "samples": 500,
+          "p50_ms": 28.449731,
+          "p95_ms": 74.742721,
+          "p99_ms": 97.81074,
+          "max_ms": 127.87419
+        },
+        "delivery_latency": {
+          "samples": 50000,
+          "p50_ms": 29.590264,
+          "p95_ms": 75.1521,
+          "p99_ms": 100.952373,
+          "max_ms": 133.675702
+        },
+        "idle": {
+          "mode": "postgres",
+          "goroutines": 8,
+          "heap_bytes": 728264,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 1,
+            "in_use": 0,
+            "idle": 1,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "connected": {
+          "mode": "postgres",
+          "goroutines": 215,
+          "heap_bytes": 3326112,
+          "go_sys_bytes": 12016656,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "sampled_peak": {
+          "samples": 6,
+          "connections": 100,
+          "goroutines": 269,
+          "heap_bytes": 5679088,
+          "go_sys_bytes": 16473104,
+          "db_in_use": 16,
+          "db_open": 16
+        },
+        "end": {
+          "mode": "postgres",
+          "goroutines": 224,
+          "heap_bytes": 5028888,
+          "go_sys_bytes": 16473104,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 2598574385
+          }
+        },
+        "cleaned": {
+          "mode": "postgres",
+          "goroutines": 24,
+          "heap_bytes": 5033960,
+          "go_sys_bytes": 16473104,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 2598574385
+          }
+        },
+        "metrics_errors": 0,
+        "evictions": 0,
+        "db_delta": {
+          "pool_wait_count": 0,
+          "pool_wait_ms": 0,
+          "room_lock_queries": 500,
+          "room_lock_query_ms": 2598.574385,
+          "mean_room_lock_query_ms": 5.19714877
+        }
+      }
+    },
+    {
+      "label": "pg-hot-2",
+      "exit": 0,
+      "report": {
+        "config": {
+          "clients": 100,
+          "writers": 16,
+          "rooms": 1,
+          "messages": 500,
+          "setup_workers": 8,
+          "drain_ns": 5000000000
+        },
+        "started_at": "2026-12-29T11:47:36.585426652Z",
+        "mode": "postgres",
+        "success": true,
+        "setup_seconds": 1.5331728180000002,
+        "write_seconds": 1.351939119,
+        "observation_seconds": 1.452174735,
+        "accepted": 500,
+        "failed": 0,
+        "expected_deliveries": 50000,
+        "verified_deliveries": 50000,
+        "missing": 0,
+        "duplicates": 0,
+        "unexpected": 0,
+        "socket_failures": 0,
+        "durable_messages": 500,
+        "history_mismatches": 0,
+        "accepted_per_second": 369.8391391838999,
+        "verified_deliveries_per_second": 34431.11823591945,
+        "http_latency": {
+          "samples": 500,
+          "p50_ms": 45.617603,
+          "p95_ms": 71.800648,
+          "p99_ms": 93.163909,
+          "max_ms": 114.628534
+        },
+        "delivery_latency": {
+          "samples": 50000,
+          "p50_ms": 45.851625,
+          "p95_ms": 72.706638,
+          "p99_ms": 93.25023,
+          "max_ms": 117.467906
+        },
+        "idle": {
+          "mode": "postgres",
+          "goroutines": 8,
+          "heap_bytes": 738248,
+          "go_sys_bytes": 7166992,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 1,
+            "in_use": 0,
+            "idle": 1,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "connected": {
+          "mode": "postgres",
+          "goroutines": 215,
+          "heap_bytes": 3388696,
+          "go_sys_bytes": 12278800,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 0,
+            "room_lock_query_ns": 0
+          }
+        },
+        "sampled_peak": {
+          "samples": 7,
+          "connections": 100,
+          "goroutines": 287,
+          "heap_bytes": 5370968,
+          "go_sys_bytes": 16473104,
+          "db_in_use": 16,
+          "db_open": 16
+        },
+        "end": {
+          "mode": "postgres",
+          "goroutines": 225,
+          "heap_bytes": 3917080,
+          "go_sys_bytes": 16473104,
+          "connections": 100,
+          "pending": 0,
+          "online_users": 100,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 18033341459
+          }
+        },
+        "cleaned": {
+          "mode": "postgres",
+          "goroutines": 25,
+          "heap_bytes": 3919664,
+          "go_sys_bytes": 16473104,
+          "connections": 0,
+          "pending": 0,
+          "online_users": 0,
+          "evictions": 0,
+          "db": {
+            "open": 5,
+            "in_use": 0,
+            "idle": 5,
+            "max_open": 20,
+            "wait_count": 0,
+            "wait_ns": 0,
+            "room_lock_queries": 500,
+            "room_lock_query_ns": 18033341459
+          }
+        },
+        "metrics_errors": 0,
+        "evictions": 0,
+        "db_delta": {
+          "pool_wait_count": 0,
+          "pool_wait_ms": 0,
+          "room_lock_queries": 500,
+          "room_lock_query_ms": 18033.341459,
+          "mean_room_lock_query_ms": 36.066682918
+        }
+      }
+    }
+  ]
+}
