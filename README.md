@@ -119,7 +119,7 @@ PostgreSQL 模式只允许专用本地 `_test` 数据库；测试会保留合成
 
 ### RabbitMQ 故障与网络对照
 
-可选本机聚合指标：在 MQ 模式、字面量 loopback 启动前设置 PULSE_MQ_DIAGNOSTICS=1，访问 /internal/mq；独立测试 broker 的 TEST_AMQP_URL 配合 benchmark.ps1 -Mode RabbitMQ 可进行同口径 WebSocket 压测。实际故障实验、指标含义和验收结果见 [V0.3 第二阶段](docs/learning/v0.3-mq-recovery-benchmark.md) 与开发日志。正常模式无公开诊断端点。
+可选本机聚合指标：在 MQ 模式、字面量 loopback 启动前设置 PULSE_MQ_DIAGNOSTICS=1，访问 /internal/mq；独立测试 broker 的 TEST_AMQP_URL 配合 benchmark.ps1 -Mode RabbitMQ 可进行同口径 WebSocket 压测。实际故障实验、指标含义和验收结果见 [V0.3 第二阶段](docs/learning/v0.3-mq-recovery-benchmark.md) 与开发日志。正常模式无公开诊断端点。真实 CI 已通过停机恢复、两种模式浏览器回归、两个 smoke 及八轮直接/MQ 对照，见 [基线表及性能分析](docs/benchmarks/2026-12-29-ci-mq-comparison.md)。
 
 ## 项目结构
 
