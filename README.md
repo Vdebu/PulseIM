@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.3 第三阶段（RabbitMQ 有界并行投递）
+## 当前阶段：V0.3 第三阶段完成（即将进入 Redis 跨网关）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -165,6 +165,7 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.2 网络压测](docs/learning/v0.2-loadtest.md) | 并发连接、扇出、正确性、百分位、连接池和锁查询 |
 | [V0.3 故障恢复与 MQ 对照](docs/learning/v0.3-mq-recovery-benchmark.md) | 实际停机、监控、吞吐与延迟边界 |
 | [V0.3 并行投递](docs/learning/v0.3-mq-parallel-workers.md) | SKIP LOCKED、有界 Worker、并发去重与乱序恢复 |
+| [V0.3 并行投递实测](docs/benchmarks/2026-12-30-ci-mq-parallel.md) | 12 轮 Worker 对照、连接池竞争及原始数据 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |
 | [V0.3 Outbox 与 RabbitMQ](docs/learning/v0.3-outbox-rabbitmq.md) | 双写原子性、租约、confirm、ACK、重试和死信实验 |
 | [ADR 006：Outbox 与 RabbitMQ](docs/decisions/0006-transactional-outbox-rabbitmq.md) | 设计取舍与可靠性边界 |
