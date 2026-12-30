@@ -139,3 +139,10 @@
 - **第二轮真实 CI 全部通过**：[CI #52560557861](https://github.com/Vdebu/PulseIM/actions/runs/52560557861)。38 个普通 Go 顶层用例 + 单独实际故障用例 1 个、10 个子用例全部 PASS，无 SKIP；Go vet、mod verify、build、Vue/TS 构建/格式、直接/MQ 浏览器 E2E 各 2/2（18.5s / 18.9s），两个 smoke 及 8 轮对照全部成功。TestRabbitMQBrokerRestart（6.22s）：真实 CI 容器 stop/start，停机 6 条 HTTP 201，pending=6、发布失败=1、最老等待80ms；恢复后 6 条实际 WS ID 齐全，pending=0、初始+恢复+哨兵共8次确认与ACK。确认停机至 start 请求区间236ms，start请求到哨兵验证期2961ms（不代表完整故障长度或SLA）。
 - **真实性能对照**：[表格及分析](benchmarks/2026-12-29-ci-mq-comparison.md)、[逐轮原始 JSON](benchmarks/2026-12-29-ci-mq-comparison.json)。同 runner 8 轮（100 clients、16 writers、500条，1/8房间，每组两轮），共4,000/4,000持久化、400,000/400,000投递，无重复、漏送、断连、淘汰或异常。1房间 MQ 274–282条/s vs 直接379–432；8房间 MQ 606–653条/s vs 直接588–604；8房间 MQ WS P95 1196–1385ms vs 直接55–58ms，采样 pending 峰值432/440，最老1078/1310ms，最终0。不能说 MQ 普遍提速，不把当前全实现的差异简单归因于 broker；后续优先做分段计时、有界 relay 并行与故障回归，再进入 Redis 跨节点。未执行强杀/磁盘损坏、长时生产容量或多网关验证。
 - 同树 GitHub 同步：初始本地 8a7b07fdf8d30e21369d7cc2d0d22ba3056703af / 远端 462376b967dca21c599315bc1438ed192c884b70 / tree 8d4b0f2f5061493a6bdbffc7fb312802cda36fe1；最终测试修复本地 9384d59cc04f46be61ced2184e132e149d2c9258 / 远端 0fbae8fa9431459ebface8f51b17415aa76b5650 / tree 3f2f4f9399ef365efc7ce6381aa6c3db54a31175，未 force push。保存的报告是实际 CI 数据，不含生产凭据、本地数据或生成产物。
+
+## 2026-12-30 — V0.3 第三阶段：有界 MQ 并行与分段诊断
+
+- 针对真实串行 MQ 积压，引入独立配置的 Relay/Consumer 组（1–8，初始默认 4/4），各自专属 AMQP connection/channel，保留租约 token、单在途 confirm、prefetch=1。消费者共享 4096 个完成 ID 的有界缓存与 in-flight reservation；仅成功结果可去重，失败可接手，等待可取消，不将锁跨 IO。指标新增成功领取、全部轮询、结算计时与配置/活跃消费者数。
+- 新增 4 worker 并发领取 96 条 Outbox 真实 PostgreSQL 测试、真实 RabbitMQ 双消费者在途重复/owner 失败实验；实际 broker stop/start 和应用重建恢复改为 4/4，浏览器故障注入逆序/重复/丢失通知，检查最终 66 条顺序正确、已读同步。增加同 runner 的 12 轮隔离对照（1/1、4/1、4/4，1/8 房间，各两轮）；既有直接/MQ 对照显式固定 1/1 保留基准口径。
+- 本机网络与新依赖缓存仍受沙箱限制；未修改开发数据库、Docker 或本机 .env.local。已选定 chat/loadtest 非网络 race 测试通过，真实服务和完整构建由 CI 验证；不预先宣称性能提升。
+- 学习档案：[并行 Worker](learning/v0.3-mq-parallel-workers.md)、[ADR 007](decisions/0007-bounded-mq-workers.md)。下一步根据实测判断并行收益和瓶颈，再推进 Redis 跨网关；不声称跨实例投递、端到端 exactly-once 或生产级容量。

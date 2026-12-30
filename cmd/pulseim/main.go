@@ -24,7 +24,14 @@ func main() {
 	dsn := os.Getenv("DATABASE_URL")
 	mqConfig := mq.Config{URL: os.Getenv("PULSE_AMQP_URL"), Queue: os.Getenv("PULSE_MQ_QUEUE")}
 	queued := mqConfig.URL != ""
+	var deliveryWorkers mq.Workers
 	if queued {
+		var err error
+		deliveryWorkers, err = mq.ParseWorkers(os.Getenv("PULSE_MQ_RELAY_WORKERS"), os.Getenv("PULSE_MQ_CONSUMER_WORKERS"))
+		if err != nil {
+			slog.Error("invalid MQ worker configuration", "error", err)
+			os.Exit(1)
+		}
 		if dsn == "" {
 			slog.Error("RabbitMQ requires PostgreSQL")
 			os.Exit(1)
@@ -96,11 +103,14 @@ func main() {
 	if queued {
 		// Connection to RabbitMQ is asynchronous: a broker outage does not
 		// prevent SQL commits or history recovery. No direct-send fallback.
-		pub := mq.NewPublisher(mqConfig)
-		workers.Add(2)
-		go func() { defer workers.Done(); defer pub.Close(); chat.RunOutboxObserved(ctx, pg, pub, metrics) }()
-		go func() { defer workers.Done(); mq.RunConsumerObserved(ctx, mqConfig, app.NotifyOutboxMessage, metrics) }()
-		slog.Info("message outbox and RabbitMQ delivery enabled")
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			if err := mq.RunDelivery(ctx, mqConfig, deliveryWorkers, pg, app.NotifyOutboxMessage, metrics); err != nil {
+				slog.Error("MQ worker pool configuration rejected", "error", err)
+			}
+		}()
+		slog.Info("message outbox and RabbitMQ delivery enabled", "relays", deliveryWorkers.Relays, "consumers", deliveryWorkers.Consumers)
 	}
 	defer func() { stop(); workers.Wait() }()
 	go app.CleanupSessions(ctx)

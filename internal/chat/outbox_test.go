@@ -3,6 +3,8 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,7 +134,7 @@ func TestOutboxRetryAfterFailedConfirm(t *testing.T) {
 		t.Fatal("confirmed event reclaimed", worked, err)
 	}
 	m := metrics.Snapshot()
-	if m.PublishAttempts != 2 || m.PublishFailures != 1 || m.PublishConfirmed != 1 || m.MarkedPublished != 1 || m.SettlementErrors != 0 {
+	if m.PublishAttempts != 2 || m.PublishFailures != 1 || m.PublishConfirmed != 1 || m.MarkedPublished != 1 || m.SettlementErrors != 0 || m.ClaimCalls != 3 || m.Claimed != 2 || m.SettlementAttempts != 2 {
 		t.Fatal(m)
 	}
 }
@@ -140,5 +142,91 @@ func TestOutboxRetryAfterFailedConfirm(t *testing.T) {
 func TestOutboxRetryBackoff(t *testing.T) {
 	if outboxRetryDelay(1) != 500*time.Millisecond || outboxRetryDelay(2) != time.Second || outboxRetryDelay(100) != 30*time.Second {
 		t.Fatal("unexpected retry schedule")
+	}
+}
+
+func TestOutboxConcurrentClaims(t *testing.T) {
+	s := outboxTestStore(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	u, err := s.CreateUser(ctx, "parallel_user", []byte("synthetic"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const count = 96
+	for i := 0; i < count; i++ {
+		if _, created, err := s.SaveMessage(ctx, 1, u, fmt.Sprintf("parallel_%03d", i), "test"); err != nil || !created {
+			t.Fatal(created, err)
+		}
+	}
+	// All four workers hold distinct leases before any may settle.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	first := make(chan struct{}, 4)
+	release := make(chan struct{})
+	errs := make(chan error, 4)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			initial := true
+			for {
+				claim, err := s.ClaimOutbox(ctx, time.Minute)
+				if errors.Is(err, ErrNotFound) {
+					return
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+				mu.Lock()
+				duplicate := seen[claim.EventID]
+				seen[claim.EventID] = true
+				mu.Unlock()
+				if duplicate || claim.Attempts != 1 {
+					errs <- errors.New("duplicate claim or retry without fault")
+					return
+				}
+				if initial {
+					initial = false
+					first <- struct{}{}
+					select {
+					case <-release:
+					case <-ctx.Done():
+						errs <- ctx.Err()
+						return
+					}
+				}
+				if err = s.MarkOutboxPublished(ctx, claim); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	for range 4 {
+		select {
+		case <-first:
+		case err := <-errs:
+			cancel()
+			close(release)
+			wg.Wait()
+			t.Fatal(err)
+		case <-ctx.Done():
+			close(release)
+			wg.Wait()
+			t.Fatal(ctx.Err())
+		}
+	}
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	b, err := s.OutboxBacklog(ctx)
+	if err != nil || b.Pending != 0 || len(seen) != count {
+		t.Fatal(b, len(seen), err)
 	}
 }

@@ -283,10 +283,13 @@ func TestRabbitMQOutboxRecoveryAndPrivateFanout(t *testing.T) {
 	}
 	run, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); RunConsumer(run, c, app.NotifyOutboxMessage) }()
-	relay := NewPublisher(c)
-	go func() { defer wg.Done(); defer relay.Close(); chat.RunOutbox(run, reopened, relay) }()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := RunDelivery(run, c, Workers{Relays: 4, Consumers: 4}, reopened, app.NotifyOutboxMessage, &chat.DeliveryMetrics{}); err != nil {
+			t.Error(err)
+		}
+	}()
 	defer func() { stop(); wg.Wait() }()
 	for _, ws := range []*websocket.Conn{wa, wb} {
 		if m := nextMessage(t, ws); m.ID != original.ID {

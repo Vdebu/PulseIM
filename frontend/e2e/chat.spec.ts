@@ -116,7 +116,7 @@ test("two accounts exchange private messages; online survives one device closing
   }
 });
 
-test("missed WebSocket messages recover across pages and read state syncs across devices", async ({
+test("lost, reordered and duplicate WebSocket messages recover across pages and devices", async ({
   browser,
   baseURL,
 }) => {
@@ -129,15 +129,34 @@ test("missed WebSocket messages recover across pages and read state syncs across
     if (!a || !b || !b2) throw new Error("Browser contexts missing");
     const alice = "gap_a_" + suffix;
     const bob = "gap_b_" + suffix;
-    // Drop message notifications without altering the server or database.
-    // Room summaries must detect the gap even while the socket appears open.
-    let dropped = 0;
+    // Inject loss, inverted order and duplicates without changing durable history.
+    let intercepted = 0;
+    let reversed = false;
+    const buffered = new Map<number, string>();
     await b.routeWebSocket("**/api/ws", (ws) => {
       const server = ws.connectToServer();
       server.onMessage((raw) => {
-        const event = JSON.parse(String(raw)) as { type: string };
-        if (event.type === "message") dropped++;
-        else ws.send(raw);
+        const event = JSON.parse(String(raw)) as {
+          type: string;
+          message?: { room_seq: number };
+        };
+        if (event.type !== "message") {
+          ws.send(raw);
+          return;
+        }
+        intercepted++;
+        const seq = event.message?.room_seq;
+        if (seq === 2 || seq === 3) {
+          buffered.set(seq, String(raw));
+          const second = buffered.get(2);
+          const third = buffered.get(3);
+          if (!reversed && second && third) {
+            reversed = true;
+            ws.send(third);
+            ws.send(second);
+            ws.send(third);
+          }
+        }
       });
     });
     await authenticate(a, alice, true);
@@ -190,7 +209,8 @@ test("missed WebSocket messages recover across pages and read state syncs across
     try {
       for (let i = 1; i <= 65; i++) await send(i);
       await expect(room(b2).getByLabel("65 条未读")).toBeVisible();
-      await expect.poll(() => dropped).toBeGreaterThanOrEqual(65);
+      await expect.poll(() => intercepted).toBeGreaterThanOrEqual(65);
+      await expect.poll(() => reversed).toBe(true);
     } finally {
       release();
     }
@@ -199,6 +219,9 @@ test("missed WebSocket messages recover across pages and read state syncs across
       b.getByText(`Gap 65 ${suffix}`, { exact: true }),
     ).toBeVisible();
     await expect(b.locator("article.message")).toHaveCount(66);
+    await expect(b.locator("article.message")).toContainText(
+      Array.from({ length: 66 }, (_, i) => `Gap ${i} ${suffix}`),
+    );
     await expect(room(b2).locator(".unread")).toHaveCount(0);
     await b2.reload();
     await expect(room(b2)).toBeVisible();

@@ -8,7 +8,7 @@ scenario() (
   set -euo pipefail
   mode=$1 clients=$2 writers=$3 rooms=$4 messages=$5 label=$6
   local_dsn="" amqp_url="" mq_queue=""
-  drain=${7:-5s}
+  drain=${7:-5s} relays=${8:-4} consumers=${9:-4}
   if [[ "$mode" == postgres || "$mode" == postgres-mq ]]; then
     : "${TEST_DATABASE_URL:?dedicated PostgreSQL test DSN required}"
     local_dsn=$TEST_DATABASE_URL
@@ -19,7 +19,7 @@ scenario() (
     mq_queue="pulseim.bench.$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
   fi
   port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')
-  PULSE_AMQP_URL="$amqp_url" PULSE_MQ_QUEUE="$mq_queue" PULSE_BENCHMARK=1 DATABASE_URL="$local_dsn" PULSE_ADDR="127.0.0.1:$port" ./pulseim &
+  PULSE_AMQP_URL="$amqp_url" PULSE_MQ_QUEUE="$mq_queue" PULSE_MQ_RELAY_WORKERS="$relays" PULSE_MQ_CONSUMER_WORKERS="$consumers" PULSE_BENCHMARK=1 DATABASE_URL="$local_dsn" PULSE_ADDR="127.0.0.1:$port" ./pulseim &
   server_pid=$!
   trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
   curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 "http://127.0.0.1:$port/api/health" >/dev/null
@@ -58,13 +58,33 @@ case "${1:-smoke}" in
     lscpu | grep -E '^(Model name|CPU\(s\):)' || true
     grep -E '^MemTotal:' /proc/meminfo || true
     isolated_scenario postgres 100 16 1 500 direct-hot-1 20s
-    isolated_scenario postgres-mq 100 16 1 500 mq-hot-1 20s
-    isolated_scenario postgres-mq 100 16 8 500 mq-split-1 20s
+    isolated_scenario postgres-mq 100 16 1 500 mq-hot-1 20s 1 1
+    isolated_scenario postgres-mq 100 16 8 500 mq-split-1 20s 1 1
     isolated_scenario postgres 100 16 8 500 direct-split-1 20s
     isolated_scenario postgres 100 16 8 500 direct-split-2 20s
-    isolated_scenario postgres-mq 100 16 8 500 mq-split-2 20s
-    isolated_scenario postgres-mq 100 16 1 500 mq-hot-2 20s
+    isolated_scenario postgres-mq 100 16 8 500 mq-split-2 20s 1 1
+    isolated_scenario postgres-mq 100 16 1 500 mq-hot-2 20s 1 1
     isolated_scenario postgres 100 16 1 500 direct-hot-2 20s
+    ;;
+  mq-parallel)
+    echo "PULSE_BENCHMARK_ENV"
+    uname -srmo
+    go version
+    nproc
+    lscpu | grep -E '^(Model name|CPU\(s\):)' || true
+    grep -E '^MemTotal:' /proc/meminfo || true
+    isolated_scenario postgres-mq 100 16 1 500 serial-hot-1 20s 1 1
+    isolated_scenario postgres-mq 100 16 1 500 relay4-hot-1 20s 4 1
+    isolated_scenario postgres-mq 100 16 1 500 pool4-hot-1 20s 4 4
+    isolated_scenario postgres-mq 100 16 8 500 serial-split-1 20s 1 1
+    isolated_scenario postgres-mq 100 16 8 500 relay4-split-1 20s 4 1
+    isolated_scenario postgres-mq 100 16 8 500 pool4-split-1 20s 4 4
+    isolated_scenario postgres-mq 100 16 8 500 pool4-split-2 20s 4 4
+    isolated_scenario postgres-mq 100 16 8 500 relay4-split-2 20s 4 1
+    isolated_scenario postgres-mq 100 16 8 500 serial-split-2 20s 1 1
+    isolated_scenario postgres-mq 100 16 1 500 pool4-hot-2 20s 4 4
+    isolated_scenario postgres-mq 100 16 1 500 relay4-hot-2 20s 4 1
+    isolated_scenario postgres-mq 100 16 1 500 serial-hot-2 20s 1 1
     ;;
   baseline)
     echo "PULSE_BENCHMARK_ENV"
@@ -79,5 +99,5 @@ case "${1:-smoke}" in
     scenario postgres 100 16 8 500 pg-split-2
     scenario postgres 100 16 1 500 pg-hot-2
     ;;
-  *) echo "usage: bash scripts/benchmark-ci.sh smoke|baseline|mq-smoke|mq-compare" >&2; exit 2 ;;
+  *) echo "usage: bash scripts/benchmark-ci.sh smoke|baseline|mq-smoke|mq-compare|mq-parallel" >&2; exit 2 ;;
 esac

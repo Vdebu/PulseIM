@@ -6,7 +6,9 @@ param(
     [ValidateRange(1,100000)][int]$Messages = 100,
     [ValidateRange(1,32)][int]$SetupWorkers = 8,
     [ValidateRange(1,60)][int]$DrainSeconds = 5,
-    [ValidateRange(1,900)][int]$TimeoutSeconds = 180
+    [ValidateRange(1,900)][int]$TimeoutSeconds = 180,
+    [ValidateRange(1,8)][int]$RelayWorkers = 4,
+    [ValidateRange(1,8)][int]$ConsumerWorkers = 4
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +27,7 @@ if ($Mode -ne 'Memory') {
         throw 'Dedicated TEST_AMQP_URL distinct from development broker URL required.'
     }
 }
-$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK','PULSE_AMQP_URL','PULSE_MQ_QUEUE','TEST_AMQP_URL')
+$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK','PULSE_AMQP_URL','PULSE_MQ_QUEUE','TEST_AMQP_URL','PULSE_MQ_RELAY_WORKERS','PULSE_MQ_CONSUMER_WORKERS')
 $old = @{}
 foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 $server = $null
@@ -58,6 +60,8 @@ try {
         $env:TEST_AMQP_URL = $cfg.TEST_AMQP_URL
         $env:PULSE_AMQP_URL = $cfg.TEST_AMQP_URL
         $env:PULSE_MQ_QUEUE = 'pulseim.bench.' + [guid]::NewGuid().ToString('N')
+        $env:PULSE_MQ_RELAY_WORKERS = "$RelayWorkers"
+        $env:PULSE_MQ_CONSUMER_WORKERS = "$ConsumerWorkers"
     }
     $expectedMode = if ($Mode -eq 'RabbitMQ') { 'postgres-mq' } else { $Mode.ToLowerInvariant() }
     $server = Start-Process -FilePath $serverExe -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $outDir "$stamp.stdout.log") -RedirectStandardError (Join-Path $outDir "$stamp.stderr.log")

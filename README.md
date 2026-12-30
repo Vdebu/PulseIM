@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.3 第二阶段（RabbitMQ 故障恢复、监控与网络对照）
+## 当前阶段：V0.3 第三阶段（RabbitMQ 有界并行投递）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -15,6 +15,7 @@
 - 房间内独立提交序号、双向分页、活动会话漏消息补齐、持久化已读游标与多端未读同步、双人私聊已读回执
 - 独立 Go WebSocket 负载生成器、HTTP/WS 分位延迟、扇出正确性、数据库连接池和房间锁获取查询指标
 - PostgreSQL Transactional Outbox + RabbitMQ 异步消息通知（可选），发布确认、租约重试、手动 ACK、死信，保留历史补齐
+- 可配置的并行 Relay/Consumer、在途事件协调去重与分阶段时延指标
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -140,7 +141,7 @@ docs/                    架构取舍、迭代和学习路线
 
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
-3. V0.3：第一阶段 RabbitMQ 与 Transactional Outbox 已实现；故障验证与边界见开发日志，后续补充 MQ 指标、故障实验与基准对照。
+3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
 4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
@@ -163,6 +164,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.2 消息顺序与已读](docs/learning/v0.2-sequence-reads.md) | PostgreSQL 锁、连续分页、多端游标竞态、故障注入 |
 | [V0.2 网络压测](docs/learning/v0.2-loadtest.md) | 并发连接、扇出、正确性、百分位、连接池和锁查询 |
 | [V0.3 故障恢复与 MQ 对照](docs/learning/v0.3-mq-recovery-benchmark.md) | 实际停机、监控、吞吐与延迟边界 |
+| [V0.3 并行投递](docs/learning/v0.3-mq-parallel-workers.md) | SKIP LOCKED、有界 Worker、并发去重与乱序恢复 |
+| [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |
 | [V0.3 Outbox 与 RabbitMQ](docs/learning/v0.3-outbox-rabbitmq.md) | 双写原子性、租约、confirm、ACK、重试和死信实验 |
 | [ADR 006：Outbox 与 RabbitMQ](docs/decisions/0006-transactional-outbox-rabbitmq.md) | 设计取舍与可靠性边界 |
 | [ADR 005：建立负载基线](docs/decisions/0005-measure-before-broker.md) | 测量口径、安全隔离以及与消息队列的关系 |

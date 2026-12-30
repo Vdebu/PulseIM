@@ -10,6 +10,8 @@ import (
 
 func TestDeliveryMetricsConcurrent(t *testing.T) {
 	m := &DeliveryMetrics{}
+	m.ConfigureWorkers(4, 2)
+	m.ConsumerStarted()
 	m.ConsumerStarted()
 	var wg sync.WaitGroup
 	for range 20 {
@@ -17,8 +19,9 @@ func TestDeliveryMetricsConcurrent(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 100 {
+				m.claimResult(time.Millisecond, true, nil)
 				m.publishResult(time.Millisecond, nil)
-				m.settleResult(true, nil)
+				m.settleResult(time.Millisecond, true, nil)
 				m.DeliveryReceived(false)
 				m.HandlerResult(2*time.Millisecond, nil)
 				m.DeliverySettled("ack", nil)
@@ -28,19 +31,23 @@ func TestDeliveryMetricsConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 	m.publishResult(time.Millisecond, errors.New("failure"))
-	m.settleResult(false, errors.New("failure"))
+	m.settleResult(time.Millisecond, false, errors.New("failure"))
 	m.DeliveryReceived(true)
 	m.Duplicate()
 	m.DeliverySettled("retry", nil)
 	m.DeliverySettled("dead", nil)
 	m.DeliverySettled("ack", errors.New("failure"))
 	m.ConsumerEnded()
+	if c := m.Snapshot(); !c.ConsumerActive || c.ActiveConsumers != 1 {
+		t.Fatal(c)
+	}
+	m.ConsumerEnded()
 	m.ConsumerDisconnected()
 	c := m.Snapshot()
 	if c.PublishAttempts != 2001 || c.PublishConfirmed != 2000 || c.PublishFailures != 1 || c.MarkedPublished != 2000 ||
 		c.Received != 2001 || c.Redelivered != 1 || c.HandlerSuccess != 2000 || c.AckSent != 2000 ||
 		c.SettlementErrors != 1 || c.Deduplicated != 1 || c.RequeueSent != 1 || c.DeadLetterRequested != 1 ||
-		c.AckErrors != 1 || c.ConsumerActive || c.ConsumerSessions != 1 || c.ConsumerDisconnects != 1 ||
+		c.AckErrors != 1 || c.ConsumerActive || c.ConsumerSessions != 2 || c.ActiveConsumers != 0 || c.RelayWorkers != 4 || c.ConsumerWorkers != 2 || c.Claimed != 2000 || c.ClaimCalls != 2000 || c.ClaimSuccessNS != uint64(2000*time.Millisecond) || c.SettlementAttempts != 2001 || c.SettlementElapsedNS != uint64(2001*time.Millisecond) || c.ConsumerDisconnects != 1 ||
 		c.PublishElapsedNS != uint64(2001*time.Millisecond) || c.HandlerElapsedNS != uint64(4000*time.Millisecond) {
 		t.Fatal(c)
 	}

@@ -66,7 +66,7 @@ jobs:
       - name: Browser E2E (RabbitMQ delivery)
         shell: bash
         run: |
-          DATABASE_URL="$TEST_DATABASE_URL" PULSE_ADDR=127.0.0.1:8080 PULSE_AMQP_URL="$TEST_AMQP_URL" PULSE_MQ_QUEUE=pulseim.browser.ci.v1 ./pulseim &
+          DATABASE_URL="$TEST_DATABASE_URL" PULSE_ADDR=127.0.0.1:8080 PULSE_AMQP_URL="$TEST_AMQP_URL" PULSE_MQ_QUEUE=pulseim.browser.ci.v1 PULSE_MQ_RELAY_WORKERS=4 PULSE_MQ_CONSUMER_WORKERS=4 ./pulseim &
           server_pid=$!
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
@@ -92,3 +92,8 @@ jobs:
         env:
           PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash scripts/benchmark-ci.sh mq-compare
+      - name: Benchmark RabbitMQ worker scaling (explicit commit)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[mq-parallel]')
+        env:
+          PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash scripts/benchmark-ci.sh mq-parallel

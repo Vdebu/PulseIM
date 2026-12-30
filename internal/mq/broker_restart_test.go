@@ -76,10 +76,13 @@ func TestRabbitMQBrokerRestart(t *testing.T) {
 	defer func() { ws.Close(); <-readDone }()
 	run, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
-	pub := NewPublisher(c)
-	go func() { defer wg.Done(); defer pub.Close(); chat.RunOutboxObserved(run, store, pub, metrics) }()
-	go func() { defer wg.Done(); RunConsumerObserved(run, c, app.NotifyOutboxMessage, metrics) }()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := RunDelivery(run, c, Workers{Relays: 4, Consumers: 4}, store, app.NotifyOutboxMessage, metrics); err != nil {
+			t.Error(err)
+		}
+	}()
 	defer func() { stop(); wg.Wait() }()
 	await := func(label string, f func() bool) {
 		t.Helper()
@@ -107,7 +110,7 @@ func TestRabbitMQBrokerRestart(t *testing.T) {
 			return chat.Message{}
 		}
 	}
-	await("consumer active", func() bool { return metrics.Snapshot().ConsumerActive })
+	await("consumer active", func() bool { return metrics.Snapshot().ActiveConsumers == 4 })
 	first := send(0)
 	if got := read(); got.ID != first.ID {
 		t.Fatal(got)
@@ -166,13 +169,16 @@ func TestRabbitMQBrokerRestart(t *testing.T) {
 	await("backlog drained and all ACKs sent", func() bool {
 		backlog, e := store.OutboxBacklog(ctx)
 		c := metrics.Snapshot()
-		return e == nil && backlog.Pending == 0 && c.MarkedPublished == n+1 && c.AckSent == n+1 && c.ConsumerActive
+		return e == nil && backlog.Pending == 0 && c.MarkedPublished == n+1 && c.AckSent >= n+1 && c.HandlerSuccess == n+1 && c.ActiveConsumers == 4
 	})
 	last := send(n + 1)
 	if got := read(); got.ID != last.ID {
 		t.Fatal("unexpected post-recovery delivery", got)
 	}
-	await("sentinel settled", func() bool { c := metrics.Snapshot(); return c.MarkedPublished == n+2 && c.AckSent == n+2 })
+	await("sentinel settled", func() bool {
+		c := metrics.Snapshot()
+		return c.MarkedPublished == n+2 && c.AckSent >= n+2 && c.HandlerSuccess == n+2
+	})
 	b.request(t, server.URL, "GET", "/rooms/1/messages", nil, 200, &history)
 	if len(history) != n+2 {
 		t.Fatal("unexpected durable count", len(history))

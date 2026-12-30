@@ -19,6 +19,8 @@ $oldValue = [Environment]::GetEnvironmentVariable($name, 'Process')
 $oldRequire = $env:PULSE_REQUIRE_POSTGRES_TESTS
 $oldMqUrl = $env:PULSE_AMQP_URL
 $oldMqQueue = $env:PULSE_MQ_QUEUE
+$oldRelays = $env:PULSE_MQ_RELAY_WORKERS
+$oldConsumers = $env:PULSE_MQ_CONSUMER_WORKERS
 $oldTestMq = $env:TEST_AMQP_URL
 $oldRequireMq = $env:PULSE_REQUIRE_MQ_TESTS
 Push-Location $root
@@ -27,6 +29,8 @@ try {
     if ($Mode -eq 'Run') {
         if ($config.ContainsKey('PULSE_AMQP_URL')) { $env:PULSE_AMQP_URL = $config.PULSE_AMQP_URL }
         if ($config.ContainsKey('PULSE_MQ_QUEUE')) { $env:PULSE_MQ_QUEUE = $config.PULSE_MQ_QUEUE }
+        if ($config.ContainsKey('PULSE_MQ_RELAY_WORKERS')) { $env:PULSE_MQ_RELAY_WORKERS = $config.PULSE_MQ_RELAY_WORKERS }
+        if ($config.ContainsKey('PULSE_MQ_CONSUMER_WORKERS')) { $env:PULSE_MQ_CONSUMER_WORKERS = $config.PULSE_MQ_CONSUMER_WORKERS }
         Push-Location (Join-Path $root 'frontend')
         try {
             if (-not (Test-Path -LiteralPath 'node_modules')) {
@@ -49,6 +53,8 @@ try {
     $env:PULSE_REQUIRE_POSTGRES_TESTS = $oldRequire
     $env:PULSE_AMQP_URL = $oldMqUrl
     $env:PULSE_MQ_QUEUE = $oldMqQueue
+    $env:PULSE_MQ_RELAY_WORKERS = $oldRelays
+    $env:PULSE_MQ_CONSUMER_WORKERS = $oldConsumers
     $env:TEST_AMQP_URL = $oldTestMq
     $env:PULSE_REQUIRE_MQ_TESTS = $oldRequireMq
     Pop-Location

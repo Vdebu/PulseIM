@@ -10,7 +10,16 @@ import (
 // audit log. An ACK/NACK counter means the client successfully wrote the
 // command, not that RabbitMQ or the final browser durably recorded it.
 type DeliveryCounters struct {
+	RelayWorkers        int    `json:"relay_workers"`
+	ConsumerWorkers     int    `json:"consumer_workers"`
+	ActiveConsumers     int    `json:"active_consumers"`
+	ClaimCalls          uint64 `json:"claim_calls"`
+	Claimed             uint64 `json:"claimed"`
+	ClaimElapsedNS      uint64 `json:"claim_elapsed_ns"`
+	ClaimSuccessNS      uint64 `json:"claim_success_ns"`
 	ClaimErrors         uint64 `json:"claim_errors"`
+	SettlementAttempts  uint64 `json:"settlement_attempts"`
+	SettlementElapsedNS uint64 `json:"settlement_elapsed_ns"`
 	PublishAttempts     uint64 `json:"publish_attempts"`
 	PublishConfirmed    uint64 `json:"publish_confirmed"`
 	PublishFailures     uint64 `json:"publish_failures"`
@@ -53,7 +62,22 @@ func (m *DeliveryMetrics) Snapshot() DeliveryCounters {
 	defer m.mu.Unlock()
 	return m.c
 }
-func (m *DeliveryMetrics) claimError() { m.change(func(c *DeliveryCounters) { c.ClaimErrors++ }) }
+func (m *DeliveryMetrics) ConfigureWorkers(relays, consumers int) {
+	m.change(func(c *DeliveryCounters) { c.RelayWorkers = relays; c.ConsumerWorkers = consumers })
+}
+func (m *DeliveryMetrics) claimResult(elapsed time.Duration, claimed bool, err error) {
+	m.change(func(c *DeliveryCounters) {
+		c.ClaimCalls++
+		c.ClaimElapsedNS += uint64(elapsed)
+		if claimed {
+			c.Claimed++
+			c.ClaimSuccessNS += uint64(elapsed)
+		}
+		if err != nil {
+			c.ClaimErrors++
+		}
+	})
+}
 func (m *DeliveryMetrics) publishResult(elapsed time.Duration, err error) {
 	m.change(func(c *DeliveryCounters) {
 		c.PublishAttempts++
@@ -65,8 +89,10 @@ func (m *DeliveryMetrics) publishResult(elapsed time.Duration, err error) {
 		}
 	})
 }
-func (m *DeliveryMetrics) settleResult(published bool, err error) {
+func (m *DeliveryMetrics) settleResult(elapsed time.Duration, published bool, err error) {
 	m.change(func(c *DeliveryCounters) {
+		c.SettlementAttempts++
+		c.SettlementElapsedNS += uint64(elapsed)
 		if err != nil {
 			c.SettlementErrors++
 		} else if published {
@@ -75,10 +101,10 @@ func (m *DeliveryMetrics) settleResult(published bool, err error) {
 	})
 }
 func (m *DeliveryMetrics) ConsumerStarted() {
-	m.change(func(c *DeliveryCounters) { c.ConsumerActive = true; c.ConsumerSessions++ })
+	m.change(func(c *DeliveryCounters) { c.ActiveConsumers++; c.ConsumerActive = true; c.ConsumerSessions++ })
 }
 func (m *DeliveryMetrics) ConsumerEnded() {
-	m.change(func(c *DeliveryCounters) { c.ConsumerActive = false })
+	m.change(func(c *DeliveryCounters) { c.ActiveConsumers--; c.ConsumerActive = c.ActiveConsumers > 0 })
 }
 func (m *DeliveryMetrics) ConsumerDisconnected() {
 	m.change(func(c *DeliveryCounters) { c.ConsumerDisconnects++ })

@@ -102,30 +102,33 @@ func DispatchOutboxOnce(ctx context.Context, store OutboxStore, pub ConfirmPubli
 
 func dispatchOutboxOnce(ctx context.Context, store OutboxStore, pub ConfirmPublisher, metrics *DeliveryMetrics) (bool, error) {
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	started := time.Now()
 	c, err := store.ClaimOutbox(claimCtx, 30*time.Second)
 	cancel()
 	if errors.Is(err, ErrNotFound) {
+		metrics.claimResult(time.Since(started), false, nil)
 		return false, nil
 	}
+	metrics.claimResult(time.Since(started), err == nil, err)
 	if err != nil {
-		metrics.claimError()
 		return false, err
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	started := time.Now()
+	started = time.Now()
 	err = pub.Publish(publishCtx, c.EventID)
 	metrics.publishResult(time.Since(started), err)
 	cancel()
 	settleCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	started = time.Now()
 	if err != nil {
 		// No terminal discard on a transient/ambiguous publish failure.
 		settleErr := store.RetryOutbox(settleCtx, c, outboxRetryDelay(c.Attempts))
-		metrics.settleResult(false, settleErr)
+		metrics.settleResult(time.Since(started), false, settleErr)
 		return true, errors.Join(err, settleErr)
 	}
 	err = store.MarkOutboxPublished(settleCtx, c)
-	metrics.settleResult(true, err)
+	metrics.settleResult(time.Since(started), true, err)
 	return true, err
 }
 

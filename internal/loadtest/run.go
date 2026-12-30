@@ -187,7 +187,7 @@ func mqHealthy(s *chat.MQDiagnostics, expected uint64) bool {
 		return false
 	}
 	c := s.Counters
-	return c.ConsumerActive && c.PublishAttempts == expected && c.PublishConfirmed == expected && c.MarkedPublished == expected &&
+	return c.ConsumerActive && c.ConsumerWorkers > 0 && c.ActiveConsumers == c.ConsumerWorkers && c.Claimed == expected && c.SettlementAttempts == expected && c.PublishAttempts == expected && c.PublishConfirmed == expected && c.MarkedPublished == expected &&
 		c.Received == expected && c.HandlerSuccess == expected && c.AckSent == expected &&
 		c.PublishFailures == 0 && c.ClaimErrors == 0 && c.SettlementErrors == 0 && c.HandlerFailure == 0 &&
 		c.AckErrors == 0 && c.RequeueSent == 0 && c.DeadLetterRequested == 0 && c.Deduplicated == 0 && c.Redelivered == 0
@@ -196,11 +196,13 @@ func mqHealthy(s *chat.MQDiagnostics, expected uint64) bool {
 func (r *runner) awaitMQ(ctx context.Context, expected uint64, limit time.Duration) (chat.BenchmarkStats, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	var last chat.BenchmarkStats
 	for {
 		s, err := r.snapshot(ctx)
 		if err != nil {
-			return s, err
+			return last, err
 		}
+		last = s
 		if mqHealthy(s.MQ, expected) {
 			return s, nil
 		}
