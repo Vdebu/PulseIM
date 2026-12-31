@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.4 第一阶段（Redis 跨网关通知）
+## 当前阶段：V0.4 第一阶段完成（Redis 跨网关通知）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -132,6 +132,8 @@ docker compose -f compose.yaml -f compose.cluster.yaml --profile cluster up -d -
 集群 WS 仅发送消息可用提示，客户端经过鉴权查询 PostgreSQL 历史与 room_seq；Redis Pub/Sub 不保证持久投递，订阅恢复后重新握手及历史同步。在线状态尚仅表示本节点连接（UI 明确标识）。独立测试 Redis 地址使用 TEST_REDIS_URL。在字面量 loopback 启动时可设置 PULSE_CLUSTER_DIAGNOSTICS=1 读取 /internal/cluster 聚合计数。当前单节点 benchmark 不支持集群提示协议，下一阶段独立测量跨节点延迟。
 
 详见[跨网关学习档案](docs/learning/v0.4-redis-gateway.md)及[ADR 008](docs/decisions/0008-redis-gateway-notices.md)。
+
+真实[CI #52908067619](https://github.com/Vdebu/PulseIM/actions/runs/52908067619) 已通过：真实 PG/RabbitMQ/Redis 的双网关集成、独立进程浏览器私聊、实际 Redis 容器停止/启动及既有 RabbitMQ 恢复回归。当前仍是广播提示模型，未进行多网关吞吐或全局在线状态容量测试。
 
 ### RabbitMQ 故障与网络对照
 
