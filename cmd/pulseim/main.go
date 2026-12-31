@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Vdebu/PulseIM/internal/chat"
 	"github.com/Vdebu/PulseIM/internal/cluster"
+	"github.com/Vdebu/PulseIM/internal/messagerpc"
 	"github.com/Vdebu/PulseIM/internal/mq"
 	"github.com/Vdebu/PulseIM/internal/web"
 )
@@ -95,6 +97,20 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	messageAddr, messageToken := os.Getenv("PULSE_MESSAGE_RPC_ADDR"), os.Getenv("PULSE_MESSAGE_RPC_TOKEN")
+	if messageAddr != "" {
+		if !queued || benchmarkEnabled() {
+			slog.Error("external message RPC requires PostgreSQL outbox and RabbitMQ; benchmark mode is unsupported")
+			os.Exit(1)
+		}
+		if err := messagerpc.ValidateConfig(messageAddr, messageToken, false); err != nil {
+			slog.Error("invalid message RPC configuration", "error", err)
+			os.Exit(1)
+		}
+	} else if messageToken != "" {
+		slog.Error("PULSE_MESSAGE_RPC_TOKEN requires PULSE_MESSAGE_RPC_ADDR in the gateway")
+		os.Exit(1)
+	}
 	var store chat.Store
 	var pg *chat.PostgresStore
 	if dsn != "" {
@@ -137,6 +153,19 @@ func main() {
 			})
 		}
 	}
+	if messageAddr != "" {
+		client, err := messagerpc.Dial(messageAddr, messageToken)
+		if err != nil {
+			slog.Error("invalid message RPC configuration", "error", err)
+			os.Exit(1)
+		}
+		defer client.Close()
+		if err := app.UseMessageWriter(client); err != nil {
+			slog.Error("message RPC setup failed", "error", err)
+			os.Exit(1)
+		}
+		slog.Info("external message write service enabled", "address", messageAddr)
+	}
 	metrics := &chat.DeliveryMetrics{}
 	mux.Handle("/api/", app.Handler())
 	if benchmarkEnabled() {
@@ -149,6 +178,12 @@ func main() {
 	}
 	mux.Handle("/", web.Handler())
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		slog.Error("HTTP listener failed", "error", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var workers sync.WaitGroup
@@ -184,8 +219,8 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	slog.Info("PulseIM listening", "address", addr)
-	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	slog.Info("PulseIM listening", "address", listener.Addr().String())
+	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		slog.Error("server failed", "error", err)
 		os.Exit(1)
 	}

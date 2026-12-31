@@ -1,4 +1,4 @@
-# 架构与演进依据（V0.3 第一阶段）
+# 架构与演进依据（含 V0.5 第一阶段）
 
 ## 消息流（直接投递模式）
 
@@ -33,6 +33,12 @@ sequenceDiagram
 ## V0.3 异步通知模式
 
 PostgreSQL 事务同时提交消息与 outbox 行；HTTP 应答不等待 MQ。后台短租约领取事件、发布并等待 broker confirm，另一个独立消费者手动 ACK（查 SQL 恢复内容和权限后尝试 Hub 扇出）。失败保留待发送或重投，坏事件死信；有界本地去重不是 durable exactly-once。HTTP/WS 通知与 room_seq 历史同步协议不变。房间、在线、已读通知仍为直接模式。仅单网关，队列与数据库隔离，旧消息不补发。不配置 MQ 时保留上述直接路径。详见 [ADR 006](decisions/0006-transactional-outbox-rabbitmq.md) 与 [关键流程](learning/v0.3-outbox-rabbitmq.md)。
+
+## V0.4 多网关与 V0.5 写命令边界
+
+V0.4 使用 Redis Pub/Sub 转发消息可用提示（不是消息存储），Gateway 仍独立校验 SQL 成员，并由浏览器根据房间序号补齐。参见 [ADR 008](decisions/0008-redis-gateway-notices.md)、[ADR 010](decisions/0010-targeted-direct-notices.md)。
+
+V0.5 将发送请求的写命令抽象为 MessageWriter；开启 gRPC 时，由独立的 pulsemessage 进程执行原有 PostgreSQL 消息与 Outbox 原子事务，HTTP 网关仍验证用户身份、管理 WebSocket、查询历史和处理 MQ 通知。仅字面量 loopback 服务凭据认证和 3 秒 deadline；服务不可用返回 503，deadline 504，不自动回退本地写入。相同 client_id 重试交由原 SQL 幂等约束，错误不能推断是否提交。仍共享数据库/schema；拆进程不等于数据独立或生产级微服务。详见 [ADR 011](decisions/0011-message-command-rpc.md) 和 [学习实验](learning/v0.5-message-rpc.md)。
 
 ## HTTP API
 

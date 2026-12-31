@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Run', 'Test')]
+    [ValidateSet('Run', 'Test', 'Message')]
     [string]$Mode = 'Run'
 )
 
@@ -10,7 +10,7 @@ if (-not (Test-Path -LiteralPath $configPath)) {
     throw 'Create .env.local first (see README.md).'
 }
 $config = ConvertFrom-StringData (Get-Content -Raw -LiteralPath $configPath)
-$name = if ($Mode -eq 'Run') { 'DATABASE_URL' } else { 'TEST_DATABASE_URL' }
+$name = if ($Mode -eq 'Test') { 'TEST_DATABASE_URL' } else { 'DATABASE_URL' }
 if (-not $config[$name]) { throw "Missing $name in .env.local." }
 if ($Mode -eq 'Test' -and $config.TEST_DATABASE_URL -eq $config.DATABASE_URL) {
     throw 'Use a dedicated disposable test database, not the development database.'
@@ -28,10 +28,24 @@ $oldNamespace = $env:PULSE_REDIS_NAMESPACE
 $oldTargeted = $env:PULSE_CLUSTER_TARGETED
 $oldTestRedis = $env:TEST_REDIS_URL
 $oldRequireRedis = $env:PULSE_REQUIRE_REDIS_TESTS
+$oldMessageToken = $env:PULSE_MESSAGE_RPC_TOKEN
+$oldMessageAddr = $env:PULSE_MESSAGE_RPC_ADDR
+$oldMessageListen = $env:PULSE_MESSAGE_LISTEN
 Push-Location $root
 try {
     [Environment]::SetEnvironmentVariable($name, $config[$name], 'Process')
-    if ($Mode -eq 'Run') {
+    if ($Mode -ne 'Test' -and $config.ContainsKey('PULSE_MESSAGE_RPC_TOKEN')) {
+        $env:PULSE_MESSAGE_RPC_TOKEN = $config.PULSE_MESSAGE_RPC_TOKEN
+    }
+    if ($Mode -eq 'Message') {
+        if ($config.ContainsKey('PULSE_MESSAGE_LISTEN') -and -not $env:PULSE_MESSAGE_LISTEN) {
+            $env:PULSE_MESSAGE_LISTEN = $config.PULSE_MESSAGE_LISTEN
+        }
+        go run ./cmd/pulsemessage
+    } elseif ($Mode -eq 'Run') {
+        if ($config.ContainsKey('PULSE_MESSAGE_RPC_ADDR') -and -not $env:PULSE_MESSAGE_RPC_ADDR) {
+            $env:PULSE_MESSAGE_RPC_ADDR = $config.PULSE_MESSAGE_RPC_ADDR
+        }
         if ($config.ContainsKey('PULSE_AMQP_URL')) { $env:PULSE_AMQP_URL = $config.PULSE_AMQP_URL }
         if ($config.ContainsKey('PULSE_MQ_QUEUE')) { $env:PULSE_MQ_QUEUE = $config.PULSE_MQ_QUEUE }
         if ($config.ContainsKey('PULSE_MQ_RELAY_WORKERS')) { $env:PULSE_MQ_RELAY_WORKERS = $config.PULSE_MQ_RELAY_WORKERS }
@@ -72,5 +86,8 @@ try {
     $env:PULSE_CLUSTER_TARGETED = $oldTargeted
     $env:TEST_REDIS_URL = $oldTestRedis
     $env:PULSE_REQUIRE_REDIS_TESTS = $oldRequireRedis
+    $env:PULSE_MESSAGE_RPC_TOKEN = $oldMessageToken
+    $env:PULSE_MESSAGE_RPC_ADDR = $oldMessageAddr
+    $env:PULSE_MESSAGE_LISTEN = $oldMessageListen
     Pop-Location
 }

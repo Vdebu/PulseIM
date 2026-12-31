@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.4 完成（私聊定向路由与分布式对照）
+## 当前阶段：V0.5 第一阶段（独立 gRPC 消息写服务）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -17,6 +17,7 @@
 - PostgreSQL Transactional Outbox + RabbitMQ 异步消息通知（可选），发布确认、租约重试、手动 ACK、死信，保留历史补齐
 - 可配置的并行 Relay/Consumer、在途事件协调去重与分阶段时延指标
 - 可选 Redis Pub/Sub 跨网关消息可用通知，私聊权限仍由 PostgreSQL 校验；支持跨网关已读提示、会话撤销通知及重订阅补齐
+- 可选独立本机 gRPC 消息写命令，保持 HTTP API、原 SQL 事务和 Outbox，明确 RPC deadline、503/504 及幂等重试；仍共享数据库
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -139,10 +140,31 @@ docker compose -f compose.yaml -f compose.cluster.yaml --profile cluster up -d -
 
 可选本机聚合指标：在 MQ 模式、字面量 loopback 启动前设置 PULSE_MQ_DIAGNOSTICS=1，访问 /internal/mq；独立测试 broker 的 TEST_AMQP_URL 配合 benchmark.ps1 -Mode RabbitMQ 可进行同口径 WebSocket 压测。实际故障实验、指标含义和验收结果见 [V0.3 第二阶段](docs/learning/v0.3-mq-recovery-benchmark.md) 与开发日志。正常模式无公开诊断端点。真实 CI 已通过停机恢复、两种模式浏览器回归、两个 smoke 及八轮直接/MQ 对照，见 [基线表及性能分析](docs/benchmarks/2026-12-29-ci-mq-comparison.md)。
 
+### V0.5 独立本机消息写服务（可选）
+
+保持原运行方式不变；只有在 PostgreSQL + RabbitMQ queued mode 配置好后才显式启用。两进程共用同一个数据库/schema 与迁移版本。将独立随机 32 字节 hex token（64 个 hex 字符）保存在 Git 忽略的 `.env.local` 的 `PULSE_MESSAGE_RPC_TOKEN` 中，不提交、不共享。终端 A：
+
+```powershell
+.\scripts\local.ps1 -Mode Message
+```
+
+日志显示自动分配的 RPC 地址（也可手动设置 PULSE_MESSAGE_LISTEN 为字面量 loopback 的空闲端口）。终端 B：
+
+```powershell
+$env:PULSE_MESSAGE_RPC_ADDR = '127.0.0.1:实际RPC端口'
+$env:PULSE_ADDR = '127.0.0.1:0'
+.\scripts\local.ps1 -Mode Run
+```
+
+使用终端 B 的 HTTP 地址体验原来的功能。RPC 仅本机 loopback，无 TLS，不能直接部署到公网或跨主机；网关仍负责会话鉴权、历史查询、Outbox relay、MQ/Redis 消费及 WebSocket。RPC 写入 3 秒上限，失败不回退本机写入；503/504 不证明写失败，保持原 client_id 重试。网关历史/会话仍可在消息写服务离线时独立读取。查看[本阶段实验](docs/learning/v0.5-message-rpc.md)及[ADR 011](docs/decisions/0011-message-command-rpc.md)。专用 PG 集成测试及 CI 独立进程浏览器测试见开发日志。
+
 ## 项目结构
 
 ```
-cmd/pulseim/             服务启动、配置、资源生命周期
+cmd/pulseim/             HTTP/WebSocket 网关启动、配置、资源生命周期
+cmd/pulsemessage/        独立本机 gRPC 消息写服务
+api/message/v1/           Protobuf 契约与生成的 Go stub
+internal/messagerpc/      gRPC 边界、服务认证、错误映射与故障测试
 cmd/pulsebench/          独立网络负载命令行
 internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
@@ -161,7 +183,7 @@ docs/                    架构取舍、迭代和学习路线
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
 3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
 4. V0.4：Redis Pub/Sub 多网关通知与故障恢复；分布式在线租约；私聊定向路由与同口径小规模跨网关比较。
-5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
+5. V0.5：第一阶段拆出消息写命令（gRPC、超时、认证、失败结果与重试），用户及历史等仍在网关；后续研究进一步边界、服务发现与治理。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
 7. 最终交付：[交互式学习实验室](docs/learning/learning-lab-plan.md)，结合真实源码、消息链路模拟、故障实验、自测及面试复习。
 
@@ -189,6 +211,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.4 分布式在线租约](docs/learning/v0.4-presence-leases.md) | 多端在线、Lua 原子更新、TTL、进程崩溃、未知状态 |
 | [V0.4 私聊定向路由](docs/learning/v0.4-targeted-routing.md) | 按成员取网关并集、回退、重复/漏提示、真实对照 |
 | [V0.4 路由对照实验](docs/benchmarks/2026-12-31-ci-targeted-routing.md) | Redis 与实际三网关的实测扇出、延迟及局限 |
+| [V0.5 gRPC 消息写服务](docs/learning/v0.5-message-rpc.md) | RPC 超时与不确定提交、身份边界和故障实验 |
+| [ADR 011：消息写命令](docs/decisions/0011-message-command-rpc.md) | 先拆进程而不拆消息事务 |
 | [交互式学习实验室计划](docs/learning/learning-lab-plan.md) | 最终交付课程、故障模拟、自测与源码导航 |
 | [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |

@@ -230,3 +230,55 @@ test("lost, reordered and duplicate WebSocket messages recover across pages and 
     await Promise.all(contexts.map((c) => c.close()));
   }
 });
+
+test("an uncertain send preserves client id and retries the committed message", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({ baseURL });
+  try {
+    const page = await context.newPage();
+    const suffix = Date.now().toString(36);
+    await authenticate(page, "retry_" + suffix, true);
+    await expect(page.getByRole("heading", { name: "general" })).toBeVisible();
+    const content = "ambiguous send " + suffix;
+    const ids: string[] = [];
+    const statuses: number[] = [];
+    await page.route("**/api/rooms/*/messages", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as { client_id: string };
+      ids.push(body.client_id);
+      const response = await route.fetch();
+      statuses.push(response.status());
+      if (ids.length === 1) {
+        // The backend really committed; only the HTTP reply is replaced.
+        await route.fulfill({
+          status: 504,
+          json: { error: "synthetic post-commit timeout" },
+        });
+      } else {
+        await route.fulfill({ response });
+      }
+    });
+    const composer = page.getByLabel("消息内容");
+    const sendButton = page.getByRole("button", { name: "发送" });
+    await composer.fill(content);
+    await sendButton.click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "暂时无法确认发送结果，请保持内容不变并重试。",
+    );
+    await expect(composer).toHaveValue(content);
+    await expect(page.getByText(content, { exact: true })).toHaveCount(1);
+    await sendButton.click();
+    await expect(composer).toHaveValue("");
+    await expect(page.getByText(content, { exact: true })).toHaveCount(1);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(ids[1]);
+    expect(statuses).toEqual([201, 200]);
+  } finally {
+    await context.close();
+  }
+});

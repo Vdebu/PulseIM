@@ -1,0 +1,78 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Vdebu/PulseIM/internal/chat"
+	"github.com/Vdebu/PulseIM/internal/messagerpc"
+	"google.golang.org/grpc"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("message service stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := os.Getenv("PULSE_MESSAGE_LISTEN")
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
+	token := os.Getenv("PULSE_MESSAGE_RPC_TOKEN")
+	if err := messagerpc.ValidateConfig(addr, token, true); err != nil {
+		return err
+	}
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		return errors.New("message service requires DATABASE_URL with transactional outbox")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	store, err := chat.OpenPostgresWithOutbox(startup, dsn)
+	cancel()
+	if err != nil {
+		return errors.New("cannot initialize message service PostgreSQL")
+	}
+	defer store.Close()
+	server, err := messagerpc.NewServer(store, token)
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return errors.New("cannot bind local message RPC listener")
+	}
+	defer listener.Close()
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			stopped := make(chan struct{})
+			go func() { server.GracefulStop(); close(stopped) }()
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-stopped:
+			case <-timer.C:
+				server.Stop()
+			}
+		case <-done:
+		}
+	}()
+	slog.Info("message RPC listening", "address", listener.Addr().String())
+	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		return errors.New("message RPC listener failed")
+	}
+	return nil
+}

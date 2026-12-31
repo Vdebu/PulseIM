@@ -81,6 +81,8 @@ jobs:
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
           cd frontend
           PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e -- chat.spec.ts
+      - name: Browser E2E (separate gRPC message service)
+        run: bash scripts/rpc-ci.sh
       - name: Browser E2E (two Redis gateways)
         env:
           PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}

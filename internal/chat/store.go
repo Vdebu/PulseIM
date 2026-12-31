@@ -78,7 +78,7 @@ type Store interface {
 	History(context.Context, int64, int64, int) ([]Message, error)
 	HistoryAfter(context.Context, int64, int64, int) ([]Message, error)
 	MarkRead(context.Context, int64, int64, int64) (ReadState, bool, error)
-	SaveMessage(context.Context, int64, User, string, string) (Message, bool, error)
+	MessageWriter
 }
 
 func roomAllows(r Room, userID int64) bool {

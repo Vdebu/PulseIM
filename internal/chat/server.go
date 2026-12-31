@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/bcrypt"
@@ -20,10 +19,10 @@ import (
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9_]{3,24}$`)
 var roomPattern = regexp.MustCompile(`^[a-z0-9_-]{2,40}$`)
-var keyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,80}$`)
 
 type Server struct {
 	store         Store
+	messageWriter MessageWriter
 	hub           *Hub
 	asyncMessages bool
 	cluster       ClusterPublisher
@@ -31,7 +30,7 @@ type Server struct {
 }
 
 func NewServer(store Store) *Server {
-	s := &Server{store: store, hub: NewHub()}
+	s := &Server{store: store, messageWriter: store, hub: NewHub()}
 	if pg, ok := store.(*PostgresStore); ok {
 		s.asyncMessages = pg.outbox
 	}
@@ -87,6 +86,12 @@ func storageError(w http.ResponseWriter, err error) {
 		fail(w, 409, "already exists or conflicting request")
 	case errors.Is(err, ErrInvalidCursor):
 		fail(w, 400, "invalid message cursor")
+	case errors.Is(err, ErrInvalidMessage):
+		fail(w, 400, ErrInvalidMessage.Error())
+	case errors.Is(err, ErrMessageUnavailable):
+		fail(w, http.StatusServiceUnavailable, ErrMessageUnavailable.Error())
+	case errors.Is(err, ErrMessageDeadline):
+		fail(w, http.StatusGatewayTimeout, ErrMessageDeadline.Error())
 	default:
 		slog.Error("store error", "error", err)
 		fail(w, 500, "internal server error")
@@ -333,12 +338,13 @@ func (s *Server) send(w http.ResponseWriter, r *http.Request, u User, _ Session)
 	if !decode(w, r, &req) {
 		return
 	}
-	req.Content = strings.TrimSpace(req.Content)
-	if !keyPattern.MatchString(req.ClientID) || !utf8.ValidString(req.Content) || utf8.RuneCountInString(req.Content) < 1 || utf8.RuneCountInString(req.Content) > 2000 {
-		fail(w, 400, "invalid client id or message (1–2000 characters)")
+	content, err := NormalizeMessage(req.ClientID, req.Content)
+	if err != nil {
+		storageError(w, err)
 		return
 	}
-	msg, created, err := s.store.SaveMessage(r.Context(), room.ID, u, req.ClientID, req.Content)
+	// Never fall back to a local write after an ambiguous RPC result.
+	msg, created, err := s.messageWriter.SaveMessage(r.Context(), room.ID, u, req.ClientID, content)
 	if err != nil {
 		storageError(w, err)
 		return

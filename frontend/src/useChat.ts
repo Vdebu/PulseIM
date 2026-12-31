@@ -393,7 +393,20 @@ export function useChat() {
       }
       if (sessionStamp === sessionEpoch) scheduleRooms();
     } catch (cause) {
-      if (roomStamp === roomEpoch) report(cause);
+      if (roomStamp === roomEpoch) {
+        if (
+          cause instanceof ApiError &&
+          (cause.status === 503 || cause.status === 504)
+        ) {
+          // The server may already have committed. Preserve the draft and
+          // client_id; a retry in this room with the same content is safe.
+          error.value = "暂时无法确认发送结果，请保持内容不变并重试。";
+          scheduleHistory();
+          scheduleRooms();
+        } else {
+          report(cause);
+        }
+      }
     } finally {
       if (sessionStamp === sessionEpoch) sending.value = false;
     }
