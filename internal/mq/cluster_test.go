@@ -100,7 +100,7 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	dsn := testsupport.SchemaDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	busConfig := cluster.Config{URL: raw, Namespace: fmt.Sprintf("cluster.test.%x", time.Now().UnixNano())}
+	busConfig := cluster.Config{URL: raw, Namespace: fmt.Sprintf("cluster.test.%x", time.Now().UnixNano()), Targeted: true}
 	type gateway struct {
 		bus      *cluster.Bus
 		presence *cluster.Presence
@@ -223,6 +223,12 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	private := send(dm.ID, "cluster_private_1")
 	for _, socket := range []clusterSocket{wa, wb, wb2} {
 		expectNotice(t, socket, "message_available", dm.ID, 0)
+	}
+	await("private outbox routed to both gateways", func() bool {
+		return a.bus.Snapshot().Targeted+b.bus.Snapshot().Targeted == 1
+	})
+	if a.bus.Snapshot().TargetedRecipients+b.bus.Snapshot().TargetedRecipients != 2 {
+		t.Fatal("private route must deduplicate Bob's two gateway memberships")
 	}
 	var history []chat.Message
 	bob.request(t, b.server.URL, "GET", path, nil, 200, &history)

@@ -2,8 +2,6 @@ package cluster
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -106,20 +104,24 @@ type Presence struct {
 }
 
 func (b *Bus) NewPresence() (*Presence, error) {
-	return b.newPresence(presenceHeartbeat, presenceLease)
+	return b.presenceFor(b.owner, presenceHeartbeat, presenceLease)
 }
 
 func (b *Bus) newPresence(heartbeat, lease time.Duration) (*Presence, error) {
+	id, err := incarnationID()
+	if err != nil {
+		return nil, err
+	}
+	return b.presenceFor(id, heartbeat, lease)
+}
+
+func (b *Bus) presenceFor(owner string, heartbeat, lease time.Duration) (*Presence, error) {
 	if heartbeat <= 0 || lease < 3*heartbeat || lease < time.Millisecond {
 		return nil, errors.New("invalid presence lease")
 	}
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
-		return nil, err
-	}
 	return &Presence{
 		client: b.client, prefix: "pulseim:" + b.namespace + ":presence:v1:",
-		owner: hex.EncodeToString(id), heartbeat: heartbeat, lease: lease,
+		owner: owner, heartbeat: heartbeat, lease: lease,
 	}, nil
 }
 

@@ -26,6 +26,8 @@ test("two gateway browsers receive Redis hints and fetch authorized history", as
     const b = await bContext.newPage();
     let received = 0;
     let disclosed = false;
+    let dropHints = false;
+    let dropped = 0;
     await b.routeWebSocket("**/api/ws", (ws) => {
       const server = ws.connectToServer();
       server.onMessage((raw) => {
@@ -36,6 +38,10 @@ test("two gateway browsers receive Redis hints and fetch authorized history", as
         if (event.type === "message_available") {
           received++;
           if (event.message !== undefined) disclosed = true;
+          if (dropHints) {
+            dropped++;
+            return;
+          }
           // Repeat the availability hint; history must remain idempotent.
           ws.send(raw);
         }
@@ -80,6 +86,21 @@ test("two gateway browsers receive Redis hints and fetch authorized history", as
     await expect(a.getByText(reply, { exact: true })).toBeVisible();
     await expect(a.locator("article.message")).toHaveCount(2);
     await expect(b.locator("article.message")).toHaveCount(2);
+    // Simulate an index omission without dropping the WebSocket itself.
+    // The regular summary poll must discover the new sequence and fetch
+    // history even while no message-available hint reaches the browser.
+    dropHints = true;
+    const omitted = "omitted hint " + suffix;
+    await a.getByLabel("消息内容").fill(omitted);
+    await a.getByRole("button", { name: "发送" }).click();
+    await expect.poll(() => dropped).toBeGreaterThan(0);
+    await expect(b.getByText(omitted, { exact: true })).toBeVisible();
+    await expect(b.getByText(omitted, { exact: true })).toHaveCount(1);
+    await expect(b.getByText("实时连接", { exact: true })).toBeVisible();
+    await expect(b.locator("article.message")).toHaveCount(3);
+    console.log(
+      "ROUTE_RECOVERY_OK connected browser recovered omitted message hint",
+    );
   } finally {
     await Promise.all([aContext.close(), bContext.close()]);
   }

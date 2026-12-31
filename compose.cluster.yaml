@@ -6,6 +6,7 @@ services:
       PULSE_MQ_QUEUE: pulseim.cluster.messages.v1
       PULSE_REDIS_URL: redis://redis:6379/0
       PULSE_REDIS_NAMESPACE: pulseim.dev
+      PULSE_CLUSTER_TARGETED: ${PULSE_CLUSTER_TARGETED:-0}
       PULSE_MQ_RELAY_WORKERS: ${PULSE_CLUSTER_RELAYS:-1}
       PULSE_MQ_CONSUMER_WORKERS: ${PULSE_CLUSTER_CONSUMERS:-1}
     depends_on:
@@ -20,6 +21,7 @@ services:
       PULSE_MQ_QUEUE: pulseim.cluster.messages.v1
       PULSE_REDIS_URL: redis://redis:6379/0
       PULSE_REDIS_NAMESPACE: pulseim.dev
+      PULSE_CLUSTER_TARGETED: ${PULSE_CLUSTER_TARGETED:-0}
       PULSE_MQ_RELAY_WORKERS: ${PULSE_CLUSTER_RELAYS:-1}
       PULSE_MQ_CONSUMER_WORKERS: ${PULSE_CLUSTER_CONSUMERS:-1}
     ports:

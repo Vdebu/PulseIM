@@ -46,10 +46,15 @@ func main() {
 		slog.Error("PULSE_MQ_QUEUE requires PULSE_AMQP_URL")
 		os.Exit(1)
 	}
-	redisConfig := cluster.Config{URL: os.Getenv("PULSE_REDIS_URL"), Namespace: os.Getenv("PULSE_REDIS_NAMESPACE")}
+	targetedMode := os.Getenv("PULSE_CLUSTER_TARGETED")
+	if targetedMode != "" && targetedMode != "0" && targetedMode != "1" {
+		slog.Error("PULSE_CLUSTER_TARGETED must be 0 or 1")
+		os.Exit(1)
+	}
+	redisConfig := cluster.Config{URL: os.Getenv("PULSE_REDIS_URL"), Namespace: os.Getenv("PULSE_REDIS_NAMESPACE"), Targeted: targetedMode == "1"}
 	clustered := redisConfig.URL != ""
 	clusterDiagnostics := os.Getenv("PULSE_CLUSTER_DIAGNOSTICS") == "1"
-	if (clustered && (!queued || benchmarkEnabled())) || (!clustered && redisConfig.Namespace != "") {
+	if (clustered && (!queued || benchmarkEnabled())) || (!clustered && (redisConfig.Namespace != "" || redisConfig.Targeted)) {
 		slog.Error("Redis routing requires RabbitMQ/outbox and is not supported by the single-node benchmark")
 		os.Exit(1)
 	}

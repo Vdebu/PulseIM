@@ -25,6 +25,7 @@ $oldTestMq = $env:TEST_AMQP_URL
 $oldRequireMq = $env:PULSE_REQUIRE_MQ_TESTS
 $oldRedis = $env:PULSE_REDIS_URL
 $oldNamespace = $env:PULSE_REDIS_NAMESPACE
+$oldTargeted = $env:PULSE_CLUSTER_TARGETED
 $oldTestRedis = $env:TEST_REDIS_URL
 $oldRequireRedis = $env:PULSE_REQUIRE_REDIS_TESTS
 Push-Location $root
@@ -37,6 +38,7 @@ try {
         if ($config.ContainsKey('PULSE_MQ_CONSUMER_WORKERS')) { $env:PULSE_MQ_CONSUMER_WORKERS = $config.PULSE_MQ_CONSUMER_WORKERS }
         if ($config.ContainsKey('PULSE_REDIS_URL')) { $env:PULSE_REDIS_URL = $config.PULSE_REDIS_URL }
         if ($config.ContainsKey('PULSE_REDIS_NAMESPACE')) { $env:PULSE_REDIS_NAMESPACE = $config.PULSE_REDIS_NAMESPACE }
+        if ($config.ContainsKey('PULSE_CLUSTER_TARGETED')) { $env:PULSE_CLUSTER_TARGETED = $config.PULSE_CLUSTER_TARGETED }
         Push-Location (Join-Path $root 'frontend')
         try {
             if (-not (Test-Path -LiteralPath 'node_modules')) {
@@ -67,6 +69,7 @@ try {
     $env:PULSE_REQUIRE_MQ_TESTS = $oldRequireMq
     $env:PULSE_REDIS_URL = $oldRedis
     $env:PULSE_REDIS_NAMESPACE = $oldNamespace
+    $env:PULSE_CLUSTER_TARGETED = $oldTargeted
     $env:TEST_REDIS_URL = $oldTestRedis
     $env:PULSE_REQUIRE_REDIS_TESTS = $oldRequireRedis
     Pop-Location

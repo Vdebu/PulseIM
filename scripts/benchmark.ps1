@@ -27,7 +27,7 @@ if ($Mode -ne 'Memory') {
         throw 'Dedicated TEST_AMQP_URL distinct from development broker URL required.'
     }
 }
-$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK','PULSE_AMQP_URL','PULSE_MQ_QUEUE','TEST_AMQP_URL','PULSE_MQ_RELAY_WORKERS','PULSE_MQ_CONSUMER_WORKERS','PULSE_REDIS_URL','PULSE_REDIS_NAMESPACE','PULSE_CLUSTER_DIAGNOSTICS')
+$names = @('DATABASE_URL','TEST_DATABASE_URL','PULSE_ADDR','PULSE_BENCHMARK','PULSE_AMQP_URL','PULSE_MQ_QUEUE','TEST_AMQP_URL','PULSE_MQ_RELAY_WORKERS','PULSE_MQ_CONSUMER_WORKERS','PULSE_REDIS_URL','PULSE_REDIS_NAMESPACE','PULSE_CLUSTER_DIAGNOSTICS','PULSE_CLUSTER_TARGETED')
 $old = @{}
 foreach ($name in $names) { $old[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 $server = $null
@@ -59,6 +59,7 @@ try {
     $env:PULSE_REDIS_URL = ''
     $env:PULSE_REDIS_NAMESPACE = ''
     $env:PULSE_CLUSTER_DIAGNOSTICS = ''
+    $env:PULSE_CLUSTER_TARGETED = ''
     if ($Mode -eq 'RabbitMQ') {
         $env:TEST_AMQP_URL = $cfg.TEST_AMQP_URL
         $env:PULSE_AMQP_URL = $cfg.TEST_AMQP_URL

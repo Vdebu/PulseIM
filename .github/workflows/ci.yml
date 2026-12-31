@@ -93,6 +93,7 @@ jobs:
           export DATABASE_URL="postgres://pulseim:test_only@127.0.0.1:5432/$db?sslmode=disable"
           export PULSE_AMQP_URL="$TEST_AMQP_URL" PULSE_MQ_QUEUE="pulseim.cluster.ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           export PULSE_REDIS_URL="$TEST_REDIS_URL" PULSE_REDIS_NAMESPACE="ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          export PULSE_CLUSTER_TARGETED=1
           export PULSE_CLUSTER_DIAGNOSTICS=1 PULSE_MQ_RELAY_WORKERS=1 PULSE_MQ_CONSUMER_WORKERS=1
           PULSE_ADDR=127.0.0.1:8080 ./pulseim &
           a=$!

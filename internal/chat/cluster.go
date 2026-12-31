@@ -45,6 +45,12 @@ type ClusterPublisher interface {
 	Publish(context.Context, ClusterNotice) error
 }
 
+type directClusterPublisher interface {
+	ClusterPublisher
+	TargetedRouting() bool
+	PublishDirect(context.Context, ClusterNotice, []int64) error
+}
+
 type PresenceReader interface {
 	Lookup(context.Context, []int64) (map[int64]bool, error)
 }
@@ -74,11 +80,34 @@ func (s *Server) HandleOutbox(ctx context.Context, id string) error {
 		return s.NotifyOutboxMessage(ctx, id)
 	}
 	pg := s.store.(*PostgresStore) // enforced by NewClusterServer
+	notice := ClusterNotice{Version: 1, Kind: "message", EventID: id}
+	if router, ok := s.cluster.(directClusterPublisher); ok && router.TargetedRouting() {
+		room, err := s.outboxRoom(ctx, id)
+		if err != nil {
+			return err
+		}
+		if room.Kind == "direct" {
+			return router.PublishDirect(ctx, notice, room.Members)
+		}
+		return router.Publish(ctx, notice)
+	}
 	var exists int
 	if err := pg.db.QueryRowContext(ctx, "SELECT 1 FROM message_outbox WHERE event_id=$1", id).Scan(&exists); err != nil {
 		return dbErr(err)
 	}
-	return s.cluster.Publish(ctx, ClusterNotice{Version: 1, Kind: "message", EventID: id})
+	return s.cluster.Publish(ctx, notice)
+}
+
+// Both routing and receiving gateways independently resolve durable membership.
+func (s *Server) outboxRoom(ctx context.Context, id string) (Room, error) {
+	pg := s.store.(*PostgresStore)
+	var roomID, senderID int64
+	err := pg.db.QueryRowContext(ctx, `SELECT m.room_id,m.sender_id
+FROM message_outbox o JOIN messages m ON m.id=o.message_id WHERE o.event_id=$1`, id).Scan(&roomID, &senderID)
+	if err != nil {
+		return Room{}, dbErr(err)
+	}
+	return s.store.RoomForUser(ctx, roomID, senderID)
 }
 
 // Each gateway resolves message membership from its own SQL connection. In
@@ -93,18 +122,11 @@ func (s *Server) HandleClusterNotice(ctx context.Context, n ClusterNotice) error
 	}
 	switch n.Kind {
 	case "message":
-		pg := s.store.(*PostgresStore)
-		var roomID, senderID int64
-		err := pg.db.QueryRowContext(ctx, `SELECT m.room_id,m.sender_id
-FROM message_outbox o JOIN messages m ON m.id=o.message_id WHERE o.event_id=$1`, n.EventID).Scan(&roomID, &senderID)
-		if err != nil {
-			return dbErr(err)
-		}
-		room, err := s.store.RoomForUser(ctx, roomID, senderID)
+		room, err := s.outboxRoom(ctx, n.EventID)
 		if err != nil {
 			return err
 		}
-		s.hub.publish(Event{Type: "message_available", RoomID: roomID}, room)
+		s.hub.publish(Event{Type: "message_available", RoomID: room.ID}, room)
 	case "room", "read":
 		room, err := s.store.RoomForUser(ctx, n.RoomID, n.UserID)
 		if err != nil {
