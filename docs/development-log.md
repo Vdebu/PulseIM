@@ -162,3 +162,10 @@
 - **真实 Redis 容器停机**：同一跨网关用例的独立故障运行 6.56s PASS，日志 REDIS_DOWN：两订阅均中断，实际 HTTP 201 后历史可见，RabbitMQ handler failure 增加；REDIS_RECOVERED：容器实际启动且两网关重新订阅、旧 socket 关闭、故障事件重试成功、后续跨网关哨兵被两端收到。测试验证私聊正文与 ID、前 4 条公开历史 room_seq 连续以及停机/恢复新增消息的关键 ID（实际停机期间 1 条、恢复哨兵1条）；未测 Redis 持续故障容量或用户 SLA。此处 6.56s 是整个用例时长，不是 Redis 故障恢复耗时。既有真实 RabbitMQ 停机实验 8.57s PASS，停机时6条提交/待发送、恢复后8确认和ACK，pending=0。
 - 本地全项目 go vet 因未缓存的 RabbitMQ module 目录 Access is denied 未通过，远端完整执行通过；本次 native git ls-remote getaddrinfo thread failed to start，原有已授权连接器以同树快照同步。代码本地 main 62cc4234adcb72586b06b696c318b0241e587e9f / 远端 master c439e7e9fd1f294d139f720e7bbfb301321807d7 / tree dd918ffd170c93a46ccf57fca8e1116c22e91f59。未 force push、未修改用户 .env.local、旧数据库及 Docker 用户配置。Compose overlay 在本地 Docker 受限未实际启动；CI 两独立进程验证了同一逻辑，不等价于 Compose 环境全面实测。
 - 下一阶段：分布式在线状态，按用户多设备与节点租约/TTL 建模，验证节点崩溃/租约过期、多节点连接和重连，再进行定向路由及同口径集群性能测试。本阶段不宣称按目标网关定向、全网在线、完整 Redis ACL/TLS 部署或集群生产容量。
+
+## 2026-12-31 — V0.4 第二阶段：Redis 分布式在线状态
+
+- 增加每进程实例独立租约、2 秒续租/12 秒失效、Redis TIME、Lua 快照差集更新、用户 ZSET score 过期筛选、正向位置索引。按用户查询最多 256 个一批，每网关快照上限 4096 用户（防护边界，非容量证明）。正常退出主动撤销，强杀依赖过期；仍保留广播通知，防止将尚不可靠的租约当成唯一投递依据。
+- 联系人 API 返回 online_known；Redis 不可用时仅本地活跃连接仍能证明在线，远端未知。Vue 联系人显示在线、离线、状态未知；诊断统计含续租/查询/撤销错误，不公开实例标识。
+- 新增直接 Redis 租约测试、API 状态测试、Redis 停机/恢复集成及 CI 专用双进程强杀浏览器测试。具体实际验收结果随后记录；本阶段不承诺 Redis Cluster 跨槽脚本、实时在线或生产容量。
+- 记录[学习难点](learning/v0.4-presence-leases.md)和[ADR 009](decisions/0009-distributed-presence-leases.md)。根据用户要求，项目完结后追加交互式 Vue3/TS [学习实验室](learning/learning-lab-plan.md)，不只展示文档，结合源码、可操作链路/故障模拟、动手任务、自测和面试追问。

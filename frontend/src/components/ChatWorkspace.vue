@@ -449,14 +449,14 @@ async function submitChannel() {
             <span>{{ contact.username }}</span><small
               class="contact-status"
               :data-state="
-                presenceFresh
+                presenceFresh && contact.online_known !== false
                   ? contact.online
                     ? 'online'
                     : 'offline'
                   : 'unknown'
               "
               >{{
-                !presenceFresh
+                !presenceFresh || contact.online_known === false
                   ? "状态未知"
                   : contact.online_scope === "gateway"
                     ? contact.online

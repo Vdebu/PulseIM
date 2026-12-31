@@ -27,6 +27,7 @@ type Server struct {
 	hub           *Hub
 	asyncMessages bool
 	cluster       ClusterPublisher
+	presence      PresenceReader
 }
 
 func NewServer(store Store) *Server {
@@ -159,18 +160,33 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ Session
 	type contact struct {
 		User
 		Online      bool   `json:"online"`
+		OnlineKnown bool   `json:"online_known"`
 		OnlineScope string `json:"online_scope,omitempty"`
 	}
 	// No Hub mutex is held during SQL or response serialization. Presence is
 	// a point-in-time view, not a durable delivery guarantee.
-	online := s.hub.onlineUsers()
+	local := s.hub.onlineUsers()
+	online := local
+	known := true
 	scope := ""
-	if s.cluster != nil {
-		scope = "gateway"
+	if s.presence != nil {
+		scope = "cluster"
+		ids := make([]int64, 0, len(v))
+		for _, u := range v {
+			ids = append(ids, u.ID)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		online, e = s.presence.Lookup(ctx, ids)
+		cancel()
+		known = e == nil
 	}
 	out := make([]contact, 0, len(v))
 	for _, u := range v {
-		out = append(out, contact{User: u, Online: online[u.ID], OnlineScope: scope})
+		// A local active socket is always a positive observation. Failure
+		// of the remote registry is not evidence that remote users left.
+		remote, found := online[u.ID]
+		contactKnown := known && (s.presence == nil || found)
+		out = append(out, contact{User: u, Online: local[u.ID] || (contactKnown && remote), OnlineKnown: contactKnown || local[u.ID], OnlineScope: scope})
 	}
 	writeJSON(w, 200, out)
 }

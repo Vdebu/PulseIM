@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.4 第一阶段完成（Redis 跨网关通知）
+## 当前阶段：V0.4 第二阶段（Redis 分布式在线租约）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -129,7 +129,7 @@ docker compose -f compose.yaml -f compose.cluster.yaml --profile cluster up -d -
 
 使用两个独立浏览器配置文件访问 http://127.0.0.1:8080 和 http://127.0.0.1:8081（Cookie 不按端口隔离，两个普通同源标签页不能模拟独立登录）。可通过 PULSE_HTTP_PORT、PULSE_PEER_PORT、PULSE_REDIS_PORT 调整宿主机端口。两个网关必须使用相同 DB、同一 RabbitMQ 队列和同一 Redis namespace，并同时启用集群模式。使用已有本机 PostgreSQL 时也可单独启动 Redis（`docker compose --profile cluster up -d redis`），在 Git 忽略的 .env.local 配置 PULSE_REDIS_URL、PULSE_REDIS_NAMESPACE，两个终端分别指定 PULSE_ADDR（注意选择空闲端口）。不要将开发 broker/Redis 暴露公网或与真实数据交叉混用。
 
-集群 WS 仅发送消息可用提示，客户端经过鉴权查询 PostgreSQL 历史与 room_seq；Redis Pub/Sub 不保证持久投递，订阅恢复后重新握手及历史同步。在线状态尚仅表示本节点连接（UI 明确标识）。独立测试 Redis 地址使用 TEST_REDIS_URL。在字面量 loopback 启动时可设置 PULSE_CLUSTER_DIAGNOSTICS=1 读取 /internal/cluster 聚合计数。当前单节点 benchmark 不支持集群提示协议，下一阶段独立测量跨节点延迟。
+集群 WS 仅发送消息可用提示，客户端经过鉴权查询 PostgreSQL 历史与 room_seq；Redis Pub/Sub 不保证持久投递，订阅恢复后重新握手及历史同步。在线状态使用每网关独立 Redis 租约，支持跨节点多设备与异常退出后过期；远端注册表故障显示状态未知。独立测试 Redis 地址使用 TEST_REDIS_URL。在字面量 loopback 启动时可设置 PULSE_CLUSTER_DIAGNOSTICS=1 读取 /internal/cluster 聚合计数及 presence 续租诊断。当前单节点 benchmark 不支持集群提示协议，下一阶段独立测量跨节点延迟。
 
 详见[跨网关学习档案](docs/learning/v0.4-redis-gateway.md)及[ADR 008](docs/decisions/0008-redis-gateway-notices.md)。
 
@@ -160,11 +160,12 @@ docs/                    架构取舍、迭代和学习路线
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
 3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
-4. V0.4：第一阶段 Redis Pub/Sub 多网关通知与故障恢复；后续实现分布式在线租约、定向路由与跨网关网络基线。
+4. V0.4：Redis Pub/Sub 多网关通知与故障恢复；分布式在线租约已实现。后续定向路由与跨网关网络基线。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
+7. 最终交付：[交互式学习实验室](docs/learning/learning-lab-plan.md)，结合真实源码、消息链路模拟、故障实验、自测及面试复习。
 
-WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证。Redis 集群模式为每个订阅网关广播提示，不是按用户精确路由；分布式在线状态、容量、生产安全与限流尚未完成。不要将本阶段作为公网生产环境使用。
+WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证。Redis 集群模式为每个订阅网关广播提示，不是按用户精确路由；分布式在线状态为最终一致，租约脚本支持独立 Redis，不支持 Redis Cluster 分片。集群容量、生产安全与限流尚未完成。不要将本阶段作为公网生产环境使用。
 
 详细设计与 API 见 [docs/architecture.md](docs/architecture.md)。
 
@@ -185,6 +186,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.3 并行投递](docs/learning/v0.3-mq-parallel-workers.md) | SKIP LOCKED、有界 Worker、并发去重与乱序恢复 |
 | [V0.3 并行投递实测](docs/benchmarks/2026-12-30-ci-mq-parallel.md) | 12 轮 Worker 对照、连接池竞争及原始数据 |
 | [V0.4 Redis 跨网关](docs/learning/v0.4-redis-gateway.md) | 竞争消费与广播、丢失修复、会话撤销及权限 |
+| [V0.4 分布式在线租约](docs/learning/v0.4-presence-leases.md) | 多端在线、Lua 原子更新、TTL、进程崩溃、未知状态 |
+| [交互式学习实验室计划](docs/learning/learning-lab-plan.md) | 最终交付课程、故障模拟、自测与源码导航 |
 | [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |
 | [V0.3 Outbox 与 RabbitMQ](docs/learning/v0.3-outbox-rabbitmq.md) | 双写原子性、租约、confirm、ACK、重试和死信实验 |

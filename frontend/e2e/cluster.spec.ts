@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readlink } from "node:fs/promises";
 
 const peer = process.env.PULSE_E2E_PEER_URL;
 
@@ -56,8 +57,7 @@ test("two gateway browsers receive Redis hints and fetch authorized history", as
     const bobContact = a
       .getByRole("complementary", { name: "联系人" })
       .getByRole("button", { name: new RegExp(bob) });
-    // Distributed presence is intentionally not implemented in this stage.
-    await expect(bobContact).toContainText("本节点未连接");
+    await expect(bobContact.getByText("在线", { exact: true })).toBeVisible();
     await bobContact.click();
     await expect(
       a.getByRole("heading", { name: bob, exact: true }),
@@ -80,6 +80,76 @@ test("two gateway browsers receive Redis hints and fetch authorized history", as
     await expect(a.getByText(reply, { exact: true })).toBeVisible();
     await expect(a.locator("article.message")).toHaveCount(2);
     await expect(b.locator("article.message")).toHaveCount(2);
+  } finally {
+    await Promise.all([aContext.close(), bContext.close()]);
+  }
+});
+
+test("abrupt gateway process death expires only its presence lease", async ({
+  browser,
+  baseURL,
+}) => {
+  const rawPID = process.env.PULSE_E2E_PEER_PID;
+  test.skip(!peer || !rawPID, "Requires a disposable CI gateway process");
+  if (process.env.GITHUB_ACTIONS !== "true" || !/^[1-9][0-9]*$/.test(rawPID!)) {
+    throw new Error("Only the dedicated CI gateway may be stopped");
+  }
+  const pid = Number(rawPID);
+  const peerURL = new URL(peer!);
+  if (
+    peerURL.protocol !== "http:" ||
+    peerURL.hostname !== "127.0.0.1" ||
+    peerURL.origin === new URL(baseURL!).origin ||
+    !(await readlink(`/proc/${pid}/exe`)).endsWith("/pulseim")
+  ) {
+    throw new Error("Unexpected peer process");
+  }
+  const aContext = await browser.newContext({ baseURL });
+  const bContext = await browser.newContext({ baseURL: peerURL.origin });
+  try {
+    const suffix = Date.now().toString(36);
+    const a = await aContext.newPage();
+    const b = await bContext.newPage();
+    const alice = "crash_a_" + suffix;
+    const bob = "crash_b_" + suffix;
+    for (const [page, username] of [
+      [a, alice],
+      [b, bob],
+    ] as const) {
+      const response = await page.request.post("/api/register", {
+        data: { username, password: "e2e-test-password" },
+      });
+      expect(response.ok()).toBeTruthy();
+      await page.goto("/");
+      await expect(page.getByText("实时连接", { exact: true })).toBeVisible();
+    }
+    const lookup = async () => {
+      const res = await a.request.get("/api/users");
+      expect(res.ok()).toBeTruthy();
+      const contacts = (await res.json()) as {
+        username: string;
+        online: boolean;
+        online_known: boolean;
+      }[];
+      const state = (username: string) => {
+        const entry = contacts.find((user) => user.username === username);
+        return [entry?.online_known, entry?.online];
+      };
+      return [state(alice), state(bob)];
+    };
+    await expect.poll(lookup).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    const started = Date.now();
+    process.kill(pid, "SIGKILL");
+    // No graceful cleanup ran. The surviving process still sees the old
+    // lease until Redis time passes its deadline.
+    await expect.poll(lookup, { timeout: 18_000 }).toEqual([
+      [true, true],
+      [true, false],
+    ]);
+    console.log(`PRESENCE_CRASH elapsed_ms=${Date.now() - started}`);
   } finally {
     await Promise.all([aContext.close(), bContext.close()]);
   }

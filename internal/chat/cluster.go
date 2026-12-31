@@ -45,16 +45,25 @@ type ClusterPublisher interface {
 	Publish(context.Context, ClusterNotice) error
 }
 
+type PresenceReader interface {
+	Lookup(context.Context, []int64) (map[int64]bool, error)
+}
+
 // Cluster mode is deliberately opt-in and requires transactional outbox.
 // Mixing clustered and legacy consumers of the same queue loses hints.
-func NewClusterServer(store *PostgresStore, publisher ClusterPublisher) (*Server, error) {
-	if store == nil || !store.outbox || publisher == nil {
-		return nil, errors.New("cluster routing requires PostgreSQL with outbox and a publisher")
+func NewClusterServer(store *PostgresStore, publisher ClusterPublisher, presence PresenceReader) (*Server, error) {
+	if store == nil || !store.outbox || publisher == nil || presence == nil {
+		return nil, errors.New("cluster routing requires PostgreSQL with outbox, publisher and presence")
 	}
 	s := NewServer(store)
 	s.cluster = publisher
+	s.presence = presence
 	return s, nil
 }
+
+// Only active, authenticated sockets contribute to the distributed lease.
+// The map is detached; the heartbeat may safely perform network IO later.
+func (s *Server) LocalOnlineUsers() map[int64]bool { return s.hub.onlineUsers() }
 
 // HandleOutbox is the RabbitMQ consumer's handler. A successful publish means
 // Redis accepted a notice with at least one subscriber, not browser delivery.

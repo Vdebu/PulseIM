@@ -63,6 +63,7 @@ type Stats struct {
 type Bus struct {
 	client        *redis.Client
 	channel       string
+	namespace     string
 	subscribed    atomic.Bool
 	sessions      atomic.Uint64
 	published     atomic.Uint64
@@ -77,7 +78,7 @@ func New(c Config) (*Bus, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Bus{client: redis.NewClient(opt), channel: "pulseim:" + c.Namespace + ":notices:v1"}, nil
+	return &Bus{client: redis.NewClient(opt), channel: "pulseim:" + c.Namespace + ":notices:v1", namespace: c.Namespace}, nil
 }
 
 func (b *Bus) Close() error { return b.client.Close() }

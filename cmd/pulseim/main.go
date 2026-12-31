@@ -58,6 +58,7 @@ func main() {
 		os.Exit(1)
 	}
 	var bus *cluster.Bus
+	var presence *cluster.Presence
 	if clustered {
 		var err error
 		bus, err = cluster.New(redisConfig)
@@ -66,6 +67,11 @@ func main() {
 			os.Exit(1)
 		}
 		defer bus.Close()
+		presence, err = bus.NewPresence()
+		if err != nil {
+			slog.Error("cannot initialize gateway presence", "error", err)
+			os.Exit(1)
+		}
 	}
 	diagnostics := os.Getenv("PULSE_MQ_DIAGNOSTICS") == "1"
 	if diagnostics && (!queued || !isLoopbackListener(addr)) {
@@ -110,7 +116,7 @@ func main() {
 	app := chat.NewServer(store)
 	if clustered {
 		var err error
-		app, err = chat.NewClusterServer(pg, bus)
+		app, err = chat.NewClusterServer(pg, bus, presence)
 		if err != nil {
 			slog.Error("cluster setup failed", "error", err)
 			os.Exit(1)
@@ -119,7 +125,10 @@ func main() {
 			mux.HandleFunc("GET /internal/cluster", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Cache-Control", "no-store")
-				_ = json.NewEncoder(w).Encode(bus.Snapshot())
+				_ = json.NewEncoder(w).Encode(struct {
+					cluster.Stats
+					Presence cluster.PresenceStats `json:"presence"`
+				}{Stats: bus.Snapshot(), Presence: presence.Snapshot()})
 			})
 		}
 	}
@@ -139,10 +148,14 @@ func main() {
 	defer stop()
 	var workers sync.WaitGroup
 	if clustered {
-		workers.Add(1)
+		workers.Add(2)
 		go func() {
 			defer workers.Done()
 			bus.Run(ctx, app.HandleClusterNotice, app.ClusterResync)
+		}()
+		go func() {
+			defer workers.Done()
+			presence.Run(ctx, app.LocalOnlineUsers)
 		}()
 		slog.Info("Redis cross-gateway notification routing enabled")
 	}

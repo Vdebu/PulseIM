@@ -102,11 +102,12 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	defer cancel()
 	busConfig := cluster.Config{URL: raw, Namespace: fmt.Sprintf("cluster.test.%x", time.Now().UnixNano())}
 	type gateway struct {
-		bus     *cluster.Bus
-		store   *chat.PostgresStore
-		app     *chat.Server
-		server  *httptest.Server
-		metrics *chat.DeliveryMetrics
+		bus      *cluster.Bus
+		presence *cluster.Presence
+		store    *chat.PostgresStore
+		app      *chat.Server
+		server   *httptest.Server
+		metrics  *chat.DeliveryMetrics
 	}
 	makeGateway := func() gateway {
 		t.Helper()
@@ -120,13 +121,17 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { bus.Close() })
-		app, err := chat.NewClusterServer(store, bus)
+		presence, err := bus.NewPresence()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := chat.NewClusterServer(store, bus, presence)
 		if err != nil {
 			t.Fatal(err)
 		}
 		server := httptest.NewServer(app.Handler())
 		t.Cleanup(server.Close)
-		return gateway{bus, store, app, server, &chat.DeliveryMetrics{}}
+		return gateway{bus: bus, presence: presence, store: store, app: app, server: server, metrics: &chat.DeliveryMetrics{}}
 	}
 	a, b := makeGateway(), makeGateway()
 	await := func(label string, f func() bool) {
@@ -151,7 +156,11 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	run, stop := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	for _, g := range []gateway{a, b} {
-		workers.Add(1)
+		workers.Add(2)
+		go func() {
+			defer workers.Done()
+			g.presence.Run(run, g.app.LocalOnlineUsers)
+		}()
 		go func() {
 			defer workers.Done()
 			if err := RunDelivery(run, c, Workers{Relays: 1, Consumers: 1}, g.store, g.app.HandleOutbox, g.metrics); err != nil {
@@ -163,18 +172,43 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	await("both RabbitMQ consumers active", func() bool {
 		return a.metrics.Snapshot().ActiveConsumers == 1 && b.metrics.Snapshot().ActiveConsumers == 1
 	})
+	await("both presence leases ready", func() bool {
+		return a.presence.Snapshot().LeaseHealthy && b.presence.Snapshot().LeaseHealthy
+	})
 
 	alice, bob, bob2, eve := newBrowser(), newBrowser(), newBrowser(), newBrowser()
-	alice.request(t, a.server.URL, "POST", "/register", map[string]string{"username": "cluster_alice", "password": "synthetic_password"}, 200, nil)
+	var aliceUser, eveUser chat.User
+	alice.request(t, a.server.URL, "POST", "/register", map[string]string{"username": "cluster_alice", "password": "synthetic_password"}, 200, &aliceUser)
 	credentials := map[string]string{"username": "cluster_bob", "password": "synthetic_password"}
 	var bobUser chat.User
 	bob.request(t, b.server.URL, "POST", "/register", credentials, 200, &bobUser)
 	bob2.request(t, a.server.URL, "POST", "/login", credentials, 200, nil)
-	eve.request(t, b.server.URL, "POST", "/register", map[string]string{"username": "cluster_eve", "password": "synthetic_password"}, 200, nil)
+	eve.request(t, b.server.URL, "POST", "/register", map[string]string{"username": "cluster_eve", "password": "synthetic_password"}, 200, &eveUser)
 	wa := observeSocket(t, alice, a.server.URL)
 	wb := observeSocket(t, bob, b.server.URL)
 	wb2 := observeSocket(t, bob2, a.server.URL)
 	we := observeSocket(t, eve, b.server.URL)
+	presenceFrom := func(observer browser, base string, userID int64, online, known bool) {
+		t.Helper()
+		await("contact presence converges", func() bool {
+			var contacts []struct {
+				chat.User
+				Online bool   `json:"online"`
+				Known  bool   `json:"online_known"`
+				Scope  string `json:"online_scope"`
+			}
+			observer.request(t, base, "GET", "/users", nil, 200, &contacts)
+			for _, c := range contacts {
+				if c.ID == userID {
+					return c.Known == known && c.Online == online && c.Scope == "cluster"
+				}
+			}
+			return false
+		})
+	}
+	presenceFrom(alice, a.server.URL, eveUser.ID, true, true)
+	presenceFrom(eve, b.server.URL, aliceUser.ID, true, true)
+	presenceFrom(eve, b.server.URL, bobUser.ID, true, true)
 	var dm chat.Room
 	alice.request(t, a.server.URL, "POST", "/direct", map[string]int64{"user_id": bobUser.ID}, 200, &dm)
 	for _, socket := range []clusterSocket{wa, wb, wb2} {
@@ -222,6 +256,11 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 	bob2.request(t, a.server.URL, "DELETE", fmt.Sprintf("/sessions/%d", target), nil, 200, nil)
 	expectClosed(t, wb)
 	bob.request(t, b.server.URL, "GET", "/me", nil, 401, nil)
+	// Losing Bob's B session must not hide his still-active A session.
+	await("B lease no longer snapshots Bob", func() bool {
+		return !b.app.LocalOnlineUsers()[bobUser.ID]
+	})
+	presenceFrom(eve, b.server.URL, bobUser.ID, true, true)
 
 	// One gateway loses its subscription: the other still gets notices,
 	// while the disconnected subscriber recovers from durable history.
@@ -299,6 +338,8 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 			t.Fatal("Redis container did not stop")
 		}
 		await("both gateways detect Redis outage", func() bool { return !a.bus.Snapshot().Subscribed && !b.bus.Snapshot().Subscribed })
+		presenceFrom(alice, a.server.URL, eveUser.ID, false, false)
+		presenceFrom(alice, a.server.URL, bobUser.ID, true, true)
 		outage := send(1, "cluster_redis_down")
 		await("handler fails and RabbitMQ retries", func() bool {
 			return a.metrics.Snapshot().HandlerFailure+b.metrics.Snapshot().HandlerFailure > failureBefore
@@ -316,6 +357,7 @@ func TestClusterCrossGatewayAndRecovery(t *testing.T) {
 		await("outage event reprocessed", func() bool { return a.metrics.Snapshot().HandlerSuccess+b.metrics.Snapshot().HandlerSuccess == 6 })
 		wa = observeSocket(t, alice, a.server.URL)
 		we = observeSocket(t, eve, b.server.URL)
+		presenceFrom(alice, a.server.URL, eveUser.ID, true, true)
 		recovered := send(1, "cluster_redis_recovered")
 		for _, socket := range []clusterSocket{wa, we} {
 			expectNotice(t, socket, "message_available", 1, 0)

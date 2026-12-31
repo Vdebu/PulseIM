@@ -5,7 +5,8 @@ export interface User {
 
 export interface Contact extends User {
   online: boolean;
-  online_scope?: "gateway";
+  online_known?: boolean;
+  online_scope?: "cluster" | "gateway";
 }
 
 export interface LoginSession {
