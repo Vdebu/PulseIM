@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.4 第三阶段（私聊定向路由）
+## 当前阶段：V0.4 完成（私聊定向路由与分布式对照）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -133,7 +133,7 @@ docker compose -f compose.yaml -f compose.cluster.yaml --profile cluster up -d -
 
 详见[跨网关学习档案](docs/learning/v0.4-redis-gateway.md)及[ADR 008](docs/decisions/0008-redis-gateway-notices.md)。
 
-真实[CI #52908067619](https://github.com/Vdebu/PulseIM/actions/runs/52908067619) 已通过第一阶段；[CI #52912547767](https://github.com/Vdebu/PulseIM/actions/runs/52912547767) 验收第二阶段的分布式租约与网关强杀。当前新增可切换定向提示模式，完整生产容量尚未验证。
+真实[CI #52908067619](https://github.com/Vdebu/PulseIM/actions/runs/52908067619) 已通过第一阶段；[CI #52912547767](https://github.com/Vdebu/PulseIM/actions/runs/52912547767) 验收第二阶段的分布式租约与网关强杀；[CI #52917701089](https://github.com/Vdebu/PulseIM/actions/runs/52917701089) 验收私聊定向、回退、遗漏提示恢复及真实三网关对照（无关网关私聊帧数 30→0）。详见[对照报告](docs/benchmarks/2026-12-31-ci-targeted-routing.md)。尚未验证完整生产容量。
 
 ### RabbitMQ 故障与网络对照
 
@@ -188,6 +188,7 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.4 Redis 跨网关](docs/learning/v0.4-redis-gateway.md) | 竞争消费与广播、丢失修复、会话撤销及权限 |
 | [V0.4 分布式在线租约](docs/learning/v0.4-presence-leases.md) | 多端在线、Lua 原子更新、TTL、进程崩溃、未知状态 |
 | [V0.4 私聊定向路由](docs/learning/v0.4-targeted-routing.md) | 按成员取网关并集、回退、重复/漏提示、真实对照 |
+| [V0.4 路由对照实验](docs/benchmarks/2026-12-31-ci-targeted-routing.md) | Redis 与实际三网关的实测扇出、延迟及局限 |
 | [交互式学习实验室计划](docs/learning/learning-lab-plan.md) | 最终交付课程、故障模拟、自测与源码导航 |
 | [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |
