@@ -17,6 +17,7 @@ import (
 	"github.com/Vdebu/PulseIM/internal/cluster"
 	"github.com/Vdebu/PulseIM/internal/messagerpc"
 	"github.com/Vdebu/PulseIM/internal/mq"
+	"github.com/Vdebu/PulseIM/internal/rpcguard"
 	"github.com/Vdebu/PulseIM/internal/web"
 )
 
@@ -98,6 +99,12 @@ func main() {
 		}
 	}
 	messageAddr, messageToken := os.Getenv("PULSE_MESSAGE_RPC_ADDR"), os.Getenv("PULSE_MESSAGE_RPC_TOKEN")
+	rpcDiagnostics := os.Getenv("PULSE_RPC_DIAGNOSTICS") == "1"
+	if rpcDiagnostics && (messageAddr == "" || !isLoopbackListener(addr)) {
+		slog.Error("RPC diagnostics require RPC mode and a literal loopback listener")
+		os.Exit(1)
+	}
+	var messagePolicy rpcguard.Policy
 	if messageAddr != "" {
 		if !queued || benchmarkEnabled() {
 			slog.Error("external message RPC requires PostgreSQL outbox and RabbitMQ; benchmark mode is unsupported")
@@ -105,6 +112,12 @@ func main() {
 		}
 		if err := messagerpc.ValidateConfig(messageAddr, messageToken, false); err != nil {
 			slog.Error("invalid message RPC configuration", "error", err)
+			os.Exit(1)
+		}
+		var err error
+		messagePolicy, err = messagerpc.ParseClientPolicy(os.Getenv("PULSE_RPC_CLIENT_MAX_INFLIGHT"), os.Getenv("PULSE_RPC_FAILURE_THRESHOLD"), os.Getenv("PULSE_RPC_COOLDOWN_MS"))
+		if err != nil {
+			slog.Error("invalid message RPC policy", "error", err)
 			os.Exit(1)
 		}
 	} else if messageToken != "" {
@@ -154,7 +167,7 @@ func main() {
 		}
 	}
 	if messageAddr != "" {
-		client, err := messagerpc.Dial(messageAddr, messageToken)
+		client, err := messagerpc.DialWithPolicy(messageAddr, messageToken, messagePolicy)
 		if err != nil {
 			slog.Error("invalid message RPC configuration", "error", err)
 			os.Exit(1)
@@ -164,7 +177,10 @@ func main() {
 			slog.Error("message RPC setup failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("external message write service enabled", "address", messageAddr)
+		if rpcDiagnostics {
+			mux.Handle("/internal/rpc", client.DiagnosticsHandler())
+		}
+		slog.Info("external message write service enabled", "address", messageAddr, "max_in_flight", messagePolicy.MaxInFlight)
 	}
 	metrics := &chat.DeliveryMetrics{}
 	mux.Handle("/api/", app.Handler())

@@ -8,13 +8,49 @@ import (
 	"net"
 	"strconv"
 	"time"
+
+	"github.com/Vdebu/PulseIM/internal/rpcguard"
 )
 
 const (
-	DefaultTimeout = 3 * time.Second
-	maxMessageSize = 16 << 10
-	tokenHeader    = "pulse-service-token"
+	DefaultTimeout     = 3 * time.Second
+	maxMessageSize     = 16 << 10
+	tokenHeader        = "pulse-service-token"
+	defaultServerLimit = 16
 )
+
+// ParseClientPolicy accepts only bounded decimal configuration values.
+func ParseClientPolicy(maxInFlight, threshold, cooldownMS string) (rpcguard.Policy, error) {
+	p := rpcguard.DefaultPolicy()
+	var err error
+	if p.MaxInFlight, err = boundedSetting(maxInFlight, p.MaxInFlight, 1, 64, "PULSE_RPC_CLIENT_MAX_INFLIGHT"); err != nil {
+		return rpcguard.Policy{}, err
+	}
+	if p.FailureThreshold, err = boundedSetting(threshold, p.FailureThreshold, 1, 20, "PULSE_RPC_FAILURE_THRESHOLD"); err != nil {
+		return rpcguard.Policy{}, err
+	}
+	ms, err := boundedSetting(cooldownMS, int(p.OpenFor.Milliseconds()), 100, 30000, "PULSE_RPC_COOLDOWN_MS")
+	if err != nil {
+		return rpcguard.Policy{}, err
+	}
+	p.OpenFor = time.Duration(ms) * time.Millisecond
+	return p, p.Validate()
+}
+
+func ParseServerLimit(raw string) (int, error) {
+	return boundedSetting(raw, defaultServerLimit, 1, 64, "PULSE_RPC_SERVER_MAX_INFLIGHT")
+}
+
+func boundedSetting(raw string, fallback, lo, hi int, name string) (int, error) {
+	if raw == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi || strconv.Itoa(n) != raw {
+		return 0, errors.New("invalid " + name)
+	}
+	return n, nil
+}
 
 func validateToken(token string) error {
 	if len(token) != 64 {

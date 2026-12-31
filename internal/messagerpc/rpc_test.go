@@ -17,6 +17,7 @@ import (
 
 	messagev1 "github.com/Vdebu/PulseIM/api/message/v1"
 	"github.com/Vdebu/PulseIM/internal/chat"
+	"github.com/Vdebu/PulseIM/internal/rpcguard"
 	"github.com/Vdebu/PulseIM/internal/testsupport"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -26,8 +27,12 @@ import (
 const testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func startRPC(t *testing.T, addr string, writer chat.MessageWriter) (string, func()) {
+	return startRPCWithLimit(t, addr, writer, defaultServerLimit)
+}
+
+func startRPCWithLimit(t *testing.T, addr string, writer chat.MessageWriter, limit int) (string, func()) {
 	t.Helper()
-	s, err := NewServer(writer, testToken)
+	s, err := NewServerWithLimit(writer, testToken, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +318,18 @@ func TestPostgresRPCGatewayRecovery(t *testing.T) {
 	// Stop the actual RPC listener while the HTTP gateway and DB stay alive.
 	stop()
 	next := map[string]string{"client_id": "after_rpc_01", "content": "service restarted"}
+	// Trip the default consecutive-failure threshold while the process is
+	// stopped, then prove circuit rejections do not insert local messages.
+	for i := 0; i < rpcguard.DefaultPolicy().FailureThreshold; i++ {
+		needStatus(t, request(t, a, web.URL, "POST", path, next, nil), 503)
+	}
+	if s := c.Snapshot(); s.State != rpcguard.Open || s.Opened == 0 {
+		t.Fatalf("dependency outage did not open circuit: %+v", s)
+	}
 	needStatus(t, request(t, a, web.URL, "POST", path, next, nil), 503)
+	if s := c.Snapshot(); s.RejectedCircuit == 0 {
+		t.Fatalf("open circuit admitted another call: %+v", s)
+	}
 	var history []chat.Message
 	needStatus(t, request(t, b, web.URL, "GET", path, nil, &history), 200)
 	if len(history) != 2 || history[1].ID != committed.ID {
@@ -339,6 +355,9 @@ func TestPostgresRPCGatewayRecovery(t *testing.T) {
 	if len(history) != 3 || history[0].ID != first.ID || history[1].ID != committed.ID || history[2].ID != retry.ID || retry.Seq != 3 {
 		t.Fatalf("history or sequence mismatch: %+v", history)
 	}
+	if s := c.Snapshot(); s.State != rpcguard.Closed || s.Recovered == 0 || s.DependencyTimeouts == 0 || s.InFlight != 0 {
+		t.Fatalf("circuit did not recover or count timeout: %+v", s)
+	}
 	// No relay runs in this test. Every committed message must have exactly
 	// one claimable outbox event; no event for denied/conflicting retries.
 	for i := 0; i < 3; i++ {
@@ -353,5 +372,5 @@ func TestPostgresRPCGatewayRecovery(t *testing.T) {
 	if _, err := gatewayDB.ClaimOutbox(ctx, 30*time.Second); !errors.Is(err, chat.ErrNotFound) {
 		t.Fatalf("unexpected fourth outbox event: %v", err)
 	}
-	t.Log("RPC_SQL_RECOVERY_OK: 3 committed messages, 3 outbox events; 504 replay, 503 outage, no fallback, same channel recovers")
+	t.Log("RPC_SQL_RECOVERY_OK: 3 committed messages, 3 outbox events; 504 replay, 503 outage/open circuit, no fallback, same channel recovers")
 }

@@ -27,12 +27,22 @@ type service struct {
 // and bounds its work. Serve it only on a validated loopback listener. The
 // production writer must be a PostgreSQL store opened with outbox enabled.
 func NewServer(writer chat.MessageWriter, token string) (*grpc.Server, error) {
+	return NewServerWithLimit(writer, token, defaultServerLimit)
+}
+
+// NewServerWithLimit sets a process-wide, non-queueing bound, shared across
+// all gateway connections. Authentication precedes admission.
+func NewServerWithLimit(writer chat.MessageWriter, token string, limit int) (*grpc.Server, error) {
 	if writer == nil {
 		return nil, errors.New("message RPC requires a writer")
 	}
 	if err := validateToken(token); err != nil {
 		return nil, err
 	}
+	if limit < 1 || limit > 64 {
+		return nil, errors.New("invalid message RPC server concurrency limit")
+	}
+	slots := make(chan struct{}, limit)
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageSize),
 		grpc.MaxSendMsgSize(maxMessageSize),
@@ -42,6 +52,15 @@ func NewServer(writer chat.MessageWriter, token string) (*grpc.Server, error) {
 			tokens := md.Get(tokenHeader)
 			if !ok || len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(token)) != 1 {
 				return nil, status.Error(codes.Unauthenticated, "invalid service credentials")
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, status.FromContextError(err).Err()
+			}
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				return nil, status.Error(codes.ResourceExhausted, "message service at capacity")
 			}
 			work, cancel := context.WithTimeout(ctx, DefaultTimeout)
 			defer cancel()

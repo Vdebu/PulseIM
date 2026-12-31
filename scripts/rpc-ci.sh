@@ -40,7 +40,7 @@ get_addr() {
 }
 export PULSE_MESSAGE_RPC_ADDR
 PULSE_MESSAGE_RPC_ADDR=$(get_addr "$temp/message.log" "message RPC listening" "$message_pid")
-PULSE_ADDR=127.0.0.1:0 ./pulseim > "$temp/gateway.log" 2>&1 &
+PULSE_ADDR=127.0.0.1:0 PULSE_RPC_DIAGNOSTICS=1 ./pulseim > "$temp/gateway.log" 2>&1 &
 gateway_pid=$!
 gateway_addr=$(get_addr "$temp/gateway.log" "PulseIM listening" "$gateway_pid")
 export PULSE_E2E_URL="http://$gateway_addr"
@@ -49,4 +49,5 @@ curl --fail --retry 20 --retry-connrefused --retry-delay 1 "$PULSE_E2E_URL/api/h
   cd frontend
   npm run test:e2e -- chat.spec.ts
 )
+curl --fail --silent "$PULSE_E2E_URL/internal/rpc" | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["state"]=="closed" and s["succeeded"]>0 and s["admitted"]==s["completed"] and s["in_flight"]==0; print("RPC_DIAGNOSTICS_OK", s["succeeded"], "successful calls")'
 echo "RPC_BROWSER_E2E_OK: separate gateway and message service, PostgreSQL outbox, RabbitMQ delivery"

@@ -31,6 +31,10 @@ func run() error {
 	if err := messagerpc.ValidateConfig(addr, token, true); err != nil {
 		return err
 	}
+	limit, err := messagerpc.ParseServerLimit(os.Getenv("PULSE_RPC_SERVER_MAX_INFLIGHT"))
+	if err != nil {
+		return err
+	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("message service requires DATABASE_URL with transactional outbox")
@@ -44,7 +48,7 @@ func run() error {
 		return errors.New("cannot initialize message service PostgreSQL")
 	}
 	defer store.Close()
-	server, err := messagerpc.NewServer(store, token)
+	server, err := messagerpc.NewServerWithLimit(store, token, limit)
 	if err != nil {
 		return err
 	}
@@ -70,7 +74,7 @@ func run() error {
 		case <-done:
 		}
 	}()
-	slog.Info("message RPC listening", "address", listener.Addr().String())
+	slog.Info("message RPC listening", "address", listener.Addr().String(), "max_in_flight", limit)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return errors.New("message RPC listener failed")
 	}
