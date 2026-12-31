@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.3 第三阶段完成（即将进入 Redis 跨网关）
+## 当前阶段：V0.4 第一阶段（Redis 跨网关通知）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -16,6 +16,7 @@
 - 独立 Go WebSocket 负载生成器、HTTP/WS 分位延迟、扇出正确性、数据库连接池和房间锁获取查询指标
 - PostgreSQL Transactional Outbox + RabbitMQ 异步消息通知（可选），发布确认、租约重试、手动 ACK、死信，保留历史补齐
 - 可配置的并行 Relay/Consumer、在途事件协调去重与分阶段时延指标
+- 可选 Redis Pub/Sub 跨网关消息可用通知，私聊权限仍由 PostgreSQL 校验；支持跨网关已读提示、会话撤销通知及重订阅补齐
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -118,6 +119,20 @@ Vite 开发服务器代理 HTTP 与 WebSocket 请求到后端，使用终端显�
 
 PostgreSQL 模式只允许专用本地 `_test` 数据库；测试会保留合成账号/频道/消息，不清空任何数据库。报告保存至 Git 忽略的 `data/benchmarks/`。普通服务不启用诊断接口；生成器只接受显式测试服务和字面量 loopback。所有客户端接收公共频道消息，因此 100 个连接 × 500 消息预期 50,000 次投递。测试报告失败、漏送、重复、断开、持久化历史及资源指标，成功样本的 P95/P99 不能脱离完整性计数解释。Linux CI 包含小规模网络冒烟及显式触发的对照基线。详见 [学习笔记](docs/learning/v0.2-loadtest.md)；[首轮 CI 基线数据与分析](docs/benchmarks/2026-12-29-ci-baseline.md)记录五轮实测及未归因性能波动，不等于生产容量。
 
+### 双网关本地体验（可选）
+
+停止原来使用同一数据库的单网关进程，再运行（开发环境，使用现有 Compose 数据卷）：
+
+```powershell
+docker compose -f compose.yaml -f compose.cluster.yaml --profile cluster up -d --build
+```
+
+使用两个独立浏览器配置文件访问 http://127.0.0.1:8080 和 http://127.0.0.1:8081（Cookie 不按端口隔离，两个普通同源标签页不能模拟独立登录）。可通过 PULSE_HTTP_PORT、PULSE_PEER_PORT、PULSE_REDIS_PORT 调整宿主机端口。两个网关必须使用相同 DB、同一 RabbitMQ 队列和同一 Redis namespace，并同时启用集群模式。使用已有本机 PostgreSQL 时也可单独启动 Redis（`docker compose --profile cluster up -d redis`），在 Git 忽略的 .env.local 配置 PULSE_REDIS_URL、PULSE_REDIS_NAMESPACE，两个终端分别指定 PULSE_ADDR（注意选择空闲端口）。不要将开发 broker/Redis 暴露公网或与真实数据交叉混用。
+
+集群 WS 仅发送消息可用提示，客户端经过鉴权查询 PostgreSQL 历史与 room_seq；Redis Pub/Sub 不保证持久投递，订阅恢复后重新握手及历史同步。在线状态尚仅表示本节点连接（UI 明确标识）。独立测试 Redis 地址使用 TEST_REDIS_URL。在字面量 loopback 启动时可设置 PULSE_CLUSTER_DIAGNOSTICS=1 读取 /internal/cluster 聚合计数。当前单节点 benchmark 不支持集群提示协议，下一阶段独立测量跨节点延迟。
+
+详见[跨网关学习档案](docs/learning/v0.4-redis-gateway.md)及[ADR 008](docs/decisions/0008-redis-gateway-notices.md)。
+
 ### RabbitMQ 故障与网络对照
 
 可选本机聚合指标：在 MQ 模式、字面量 loopback 启动前设置 PULSE_MQ_DIAGNOSTICS=1，访问 /internal/mq；独立测试 broker 的 TEST_AMQP_URL 配合 benchmark.ps1 -Mode RabbitMQ 可进行同口径 WebSocket 压测。实际故障实验、指标含义和验收结果见 [V0.3 第二阶段](docs/learning/v0.3-mq-recovery-benchmark.md) 与开发日志。正常模式无公开诊断端点。真实 CI 已通过停机恢复、两种模式浏览器回归、两个 smoke 及八轮直接/MQ 对照，见 [基线表及性能分析](docs/benchmarks/2026-12-29-ci-mq-comparison.md)。
@@ -131,6 +146,7 @@ internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
 internal/loadtest/       并发压测、事件关联、历史验证与指标统计
 internal/mq/             RabbitMQ 发布确认、消费、死信和重连
+internal/cluster/        Redis 通知出版/订阅、隔离命名空间、重连与指标
 frontend/                Vue 3 + TypeScript、Vite、浏览器端到端测试
 internal/web/            embed 构建后的前端资源与静态 HTTP 服务
 docs/                    架构取舍、迭代和学习路线
@@ -142,11 +158,11 @@ docs/                    架构取舍、迭代和学习路线
 1. V0.1：单进程、基础消息流（本机与 CI 验收完成）。
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
 3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
-4. V0.4：Redis 在线路由、跨节点推送；多个接入网关的验证。
+4. V0.4：第一阶段 Redis Pub/Sub 多网关通知与故障恢复；后续实现分布式在线租约、定向路由与跨网关网络基线。
 5. V0.5：根据实际服务边界拆分消息、用户、网关；gRPC、服务发现、超时与治理。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
 
-WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证；跨实例推送、生产安全与限流尚未实现。不要将本阶段作为公网生产环境使用。
+WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证。Redis 集群模式为每个订阅网关广播提示，不是按用户精确路由；分布式在线状态、容量、生产安全与限流尚未完成。不要将本阶段作为公网生产环境使用。
 
 详细设计与 API 见 [docs/architecture.md](docs/architecture.md)。
 
@@ -166,6 +182,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [V0.3 故障恢复与 MQ 对照](docs/learning/v0.3-mq-recovery-benchmark.md) | 实际停机、监控、吞吐与延迟边界 |
 | [V0.3 并行投递](docs/learning/v0.3-mq-parallel-workers.md) | SKIP LOCKED、有界 Worker、并发去重与乱序恢复 |
 | [V0.3 并行投递实测](docs/benchmarks/2026-12-30-ci-mq-parallel.md) | 12 轮 Worker 对照、连接池竞争及原始数据 |
+| [V0.4 Redis 跨网关](docs/learning/v0.4-redis-gateway.md) | 竞争消费与广播、丢失修复、会话撤销及权限 |
+| [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |
 | [V0.3 Outbox 与 RabbitMQ](docs/learning/v0.3-outbox-rabbitmq.md) | 双写原子性、租约、confirm、ACK、重试和死信实验 |
 | [ADR 006：Outbox 与 RabbitMQ](docs/decisions/0006-transactional-outbox-rabbitmq.md) | 设计取舍与可靠性边界 |

@@ -1,0 +1,33 @@
+# Opt-in local development cluster. Both gateways must use the same DB,
+# broker queue and Redis namespace. Never run legacy consumers alongside it.
+services:
+  app:
+    environment:
+      PULSE_MQ_QUEUE: pulseim.cluster.messages.v1
+      PULSE_REDIS_URL: redis://redis:6379/0
+      PULSE_REDIS_NAMESPACE: pulseim.dev
+      PULSE_MQ_RELAY_WORKERS: ${PULSE_CLUSTER_RELAYS:-1}
+      PULSE_MQ_CONSUMER_WORKERS: ${PULSE_CLUSTER_CONSUMERS:-1}
+    depends_on:
+      redis:
+        condition: service_healthy
+  app-peer:
+    build: .
+    environment:
+      PULSE_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://pulseim:${POSTGRES_PASSWORD:-pulseim_dev_only}@postgres:5432/pulseim?sslmode=disable
+      PULSE_AMQP_URL: amqp://pulseim:${RABBITMQ_PASSWORD:-pulseim_mq_dev_only}@rabbitmq:5672/
+      PULSE_MQ_QUEUE: pulseim.cluster.messages.v1
+      PULSE_REDIS_URL: redis://redis:6379/0
+      PULSE_REDIS_NAMESPACE: pulseim.dev
+      PULSE_MQ_RELAY_WORKERS: ${PULSE_CLUSTER_RELAYS:-1}
+      PULSE_MQ_CONSUMER_WORKERS: ${PULSE_CLUSTER_CONSUMERS:-1}
+    ports:
+      - "127.0.0.1:${PULSE_PEER_PORT:-8081}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy

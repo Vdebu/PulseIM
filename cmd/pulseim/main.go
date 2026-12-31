@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Vdebu/PulseIM/internal/chat"
+	"github.com/Vdebu/PulseIM/internal/cluster"
 	"github.com/Vdebu/PulseIM/internal/mq"
 	"github.com/Vdebu/PulseIM/internal/web"
 )
@@ -43,6 +45,27 @@ func main() {
 	} else if mqConfig.Queue != "" {
 		slog.Error("PULSE_MQ_QUEUE requires PULSE_AMQP_URL")
 		os.Exit(1)
+	}
+	redisConfig := cluster.Config{URL: os.Getenv("PULSE_REDIS_URL"), Namespace: os.Getenv("PULSE_REDIS_NAMESPACE")}
+	clustered := redisConfig.URL != ""
+	clusterDiagnostics := os.Getenv("PULSE_CLUSTER_DIAGNOSTICS") == "1"
+	if (clustered && (!queued || benchmarkEnabled())) || (!clustered && redisConfig.Namespace != "") {
+		slog.Error("Redis routing requires RabbitMQ/outbox and is not supported by the single-node benchmark")
+		os.Exit(1)
+	}
+	if clusterDiagnostics && (!clustered || !isLoopbackListener(addr)) {
+		slog.Error("cluster diagnostics require Redis routing and a literal loopback listener")
+		os.Exit(1)
+	}
+	var bus *cluster.Bus
+	if clustered {
+		var err error
+		bus, err = cluster.New(redisConfig)
+		if err != nil {
+			slog.Error("invalid Redis routing configuration", "error", err)
+			os.Exit(1)
+		}
+		defer bus.Close()
 	}
 	diagnostics := os.Getenv("PULSE_MQ_DIAGNOSTICS") == "1"
 	if diagnostics && (!queued || !isLoopbackListener(addr)) {
@@ -85,6 +108,21 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	app := chat.NewServer(store)
+	if clustered {
+		var err error
+		app, err = chat.NewClusterServer(pg, bus)
+		if err != nil {
+			slog.Error("cluster setup failed", "error", err)
+			os.Exit(1)
+		}
+		if clusterDiagnostics {
+			mux.HandleFunc("GET /internal/cluster", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				_ = json.NewEncoder(w).Encode(bus.Snapshot())
+			})
+		}
+	}
 	metrics := &chat.DeliveryMetrics{}
 	mux.Handle("/api/", app.Handler())
 	if benchmarkEnabled() {
@@ -100,13 +138,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var workers sync.WaitGroup
+	if clustered {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			bus.Run(ctx, app.HandleClusterNotice, app.ClusterResync)
+		}()
+		slog.Info("Redis cross-gateway notification routing enabled")
+	}
 	if queued {
 		// Connection to RabbitMQ is asynchronous: a broker outage does not
 		// prevent SQL commits or history recovery. No direct-send fallback.
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			if err := mq.RunDelivery(ctx, mqConfig, deliveryWorkers, pg, app.NotifyOutboxMessage, metrics); err != nil {
+			if err := mq.RunDelivery(ctx, mqConfig, deliveryWorkers, pg, app.HandleOutbox, metrics); err != nil {
 				slog.Error("MQ worker pool configuration rejected", "error", err)
 			}
 		}()

@@ -23,6 +23,10 @@ $oldRelays = $env:PULSE_MQ_RELAY_WORKERS
 $oldConsumers = $env:PULSE_MQ_CONSUMER_WORKERS
 $oldTestMq = $env:TEST_AMQP_URL
 $oldRequireMq = $env:PULSE_REQUIRE_MQ_TESTS
+$oldRedis = $env:PULSE_REDIS_URL
+$oldNamespace = $env:PULSE_REDIS_NAMESPACE
+$oldTestRedis = $env:TEST_REDIS_URL
+$oldRequireRedis = $env:PULSE_REQUIRE_REDIS_TESTS
 Push-Location $root
 try {
     [Environment]::SetEnvironmentVariable($name, $config[$name], 'Process')
@@ -31,6 +35,8 @@ try {
         if ($config.ContainsKey('PULSE_MQ_QUEUE')) { $env:PULSE_MQ_QUEUE = $config.PULSE_MQ_QUEUE }
         if ($config.ContainsKey('PULSE_MQ_RELAY_WORKERS')) { $env:PULSE_MQ_RELAY_WORKERS = $config.PULSE_MQ_RELAY_WORKERS }
         if ($config.ContainsKey('PULSE_MQ_CONSUMER_WORKERS')) { $env:PULSE_MQ_CONSUMER_WORKERS = $config.PULSE_MQ_CONSUMER_WORKERS }
+        if ($config.ContainsKey('PULSE_REDIS_URL')) { $env:PULSE_REDIS_URL = $config.PULSE_REDIS_URL }
+        if ($config.ContainsKey('PULSE_REDIS_NAMESPACE')) { $env:PULSE_REDIS_NAMESPACE = $config.PULSE_REDIS_NAMESPACE }
         Push-Location (Join-Path $root 'frontend')
         try {
             if (-not (Test-Path -LiteralPath 'node_modules')) {
@@ -45,6 +51,8 @@ try {
         $env:PULSE_REQUIRE_POSTGRES_TESTS = '1'
         if ($config.ContainsKey('TEST_AMQP_URL')) { $env:TEST_AMQP_URL = $config.TEST_AMQP_URL }
         if ($env:TEST_AMQP_URL) { $env:PULSE_REQUIRE_MQ_TESTS = '1' }
+        if ($config.ContainsKey('TEST_REDIS_URL')) { $env:TEST_REDIS_URL = $config.TEST_REDIS_URL }
+        if ($env:TEST_REDIS_URL) { $env:PULSE_REQUIRE_REDIS_TESTS = '1' }
         go test -v -count=1 ./...
     }
     if ($LASTEXITCODE -ne 0) { throw "PulseIM $Mode failed (exit $LASTEXITCODE)." }
@@ -57,5 +65,9 @@ try {
     $env:PULSE_MQ_CONSUMER_WORKERS = $oldConsumers
     $env:TEST_AMQP_URL = $oldTestMq
     $env:PULSE_REQUIRE_MQ_TESTS = $oldRequireMq
+    $env:PULSE_REDIS_URL = $oldRedis
+    $env:PULSE_REDIS_NAMESPACE = $oldNamespace
+    $env:TEST_REDIS_URL = $oldTestRedis
+    $env:PULSE_REQUIRE_REDIS_TESTS = $oldRequireRedis
     Pop-Location
 }

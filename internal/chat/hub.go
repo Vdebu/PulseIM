@@ -90,6 +90,13 @@ func (h *Hub) disconnect(sessionID int64) {
 		}
 	}
 }
+func (h *Hub) disconnectAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.clients {
+		h.removeLocked(s)
+	}
+}
 func (h *Hub) publish(e Event, r Room) {
 	h.publishWhere(e, func(uid int64) bool { return roomAllows(r, uid) })
 }

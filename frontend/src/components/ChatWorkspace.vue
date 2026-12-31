@@ -456,7 +456,15 @@ async function submitChannel() {
                   : 'unknown'
               "
               >{{
-                presenceFresh ? (contact.online ? "在线" : "离线") : "状态未知"
+                !presenceFresh
+                  ? "状态未知"
+                  : contact.online_scope === "gateway"
+                    ? contact.online
+                      ? "本节点在线"
+                      : "本节点未连接"
+                    : contact.online
+                      ? "在线"
+                      : "离线"
               }}</small
             >
           </div>

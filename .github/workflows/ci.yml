@@ -6,6 +6,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
       postgres:
         image: postgres:16-alpine
         env:
@@ -32,6 +39,8 @@ jobs:
       PULSE_REQUIRE_POSTGRES_TESTS: '1'
       TEST_AMQP_URL: amqp://pulseim:test_only@127.0.0.1:5672/
       PULSE_REQUIRE_MQ_TESTS: '1'
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      PULSE_REQUIRE_REDIS_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -62,7 +71,7 @@ jobs:
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
           cd frontend
-          PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e
+          PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e -- chat.spec.ts
       - name: Browser E2E (RabbitMQ delivery)
         shell: bash
         run: |
@@ -71,11 +80,45 @@ jobs:
           trap 'kill "$server_pid" 2>/dev/null || true' EXIT
           curl --fail --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
           cd frontend
-          PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e
+          PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e -- chat.spec.ts
+      - name: Browser E2E (two Redis gateways)
+        env:
+          PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PULSE_CI_PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          db="pulseim_cluster_${GITHUB_RUN_ID}_test"
+          docker exec "$PULSE_CI_PG_CONTAINER" createdb -U pulseim "$db"
+          export DATABASE_URL="postgres://pulseim:test_only@127.0.0.1:5432/$db?sslmode=disable"
+          export PULSE_AMQP_URL="$TEST_AMQP_URL" PULSE_MQ_QUEUE="pulseim.cluster.ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          export PULSE_REDIS_URL="$TEST_REDIS_URL" PULSE_REDIS_NAMESPACE="ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          export PULSE_CLUSTER_DIAGNOSTICS=1 PULSE_MQ_RELAY_WORKERS=1 PULSE_MQ_CONSUMER_WORKERS=1
+          PULSE_ADDR=127.0.0.1:8080 ./pulseim &
+          a=$!
+          PULSE_ADDR=127.0.0.1:8081 ./pulseim &
+          b=$!
+          trap 'kill "$a" "$b" 2>/dev/null || true; wait "$a" "$b" 2>/dev/null || true' EXIT
+          for port in 8080 8081; do
+            ready=false
+            for i in {1..40}; do
+              if curl -fsS "http://127.0.0.1:$port/internal/cluster" | python3 -c 'import sys,json; sys.exit(not json.load(sys.stdin)["subscribed"])'; then
+                ready=true; break
+              fi
+              sleep 1
+            done
+            [[ "$ready" == true ]]
+          done
+          cd frontend
+          PULSE_E2E_URL=http://127.0.0.1:8080 PULSE_E2E_PEER_URL=http://127.0.0.1:8081 npm run test:e2e -- cluster.spec.ts
       - name: Real RabbitMQ container outage and recovery
         env:
           PULSE_CI_RABBIT_CONTAINER: ${{ job.services.rabbitmq.id }}
         run: go test -race -v -count=1 -tags mqfault ./internal/mq -run '^TestRabbitMQBrokerRestart$' -timeout 4m
+      - name: Real Redis container outage and recovery
+        env:
+          PULSE_CI_REDIS_CONTAINER: ${{ job.services.redis.id }}
+        run: go test -race -v -count=1 ./internal/mq -run '^TestClusterCrossGatewayAndRecovery$' -timeout 3m
       - name: Benchmark network smoke (test database)
         shell: bash
         run: bash scripts/benchmark-ci.sh smoke

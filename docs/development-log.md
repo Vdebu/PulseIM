@@ -150,3 +150,11 @@
 - **实际停机恢复 4/4**：6 条停机期间 HTTP 提交，pending=6、publish failures=4、最老78ms；容器实际恢复后 6 条唯一 WS 事件、pending=0、共8次确认和ACK、历史顺序正确。确认停机至 start 请求240ms、start请求到最终验证3025ms，非完整停机长度或 SLA。
 - **12 轮真实对照全部成功**：100 clients/16 writers/500消息，每组 2 轮，共6,000/6,000 持久化、600,000/600,000 核对投递，漏送/重复/异常/淘汰/断线皆0，pending 和清理后连接数均0。8房间同 runner 串行 WS P95 1985/2723ms，4/1 为1216/1247ms，4/4 为950/999ms（约降低52%/63%）；同时 HTTP 吞吐从509/561条/s 降至309/275，4/4 连接池达到20上限，等待次数增量1807/1754（串行0），真实瓶颈迁移至共享资源竞争。不能把增加并发等价于同时提升吞吐和延迟。保留4/4初始默认，以实时投递尾延迟为先，4/1 可配置；后续测量配额、批量 SQL 及跨网关路由。报告：[完整表与分析](benchmarks/2026-12-30-ci-mq-parallel.md)、[原始 JSON](benchmarks/2026-12-30-ci-mq-parallel.json)。
 - 本地 main ab087db045dc88f0fed749f9cbc40c360d3fdb95 / 远端 master 92edd0edadad12618661aa8d5d4faaecae787e46 / 共同 Git tree b5fa5a65f6a674f67575cb990b942d2e14eaadd7。原生 git 网络仍受限，使用已授权 Git Data API 同树快照同步并验证远端 SHA，未 force push。V0.3 当前验收完成，不改真实数据库。下一阶段 V0.4：Redis 跨节点在线路由/通知。
+
+## 2026-12-31 — V0.4 第一阶段：Redis 跨网关广播与恢复
+
+- 增加 go-redis v9.7.3、显式 namespace 与 cluster mode；RabbitMQ 竞争 consumer 将 event_id 发布到 Redis Pub/Sub，各网关重新读取 PostgreSQL 并使用本地 Hub 成员过滤。集群 WS 只携带 message_available 房间提示，而 Vue3/TS 使用原有鉴权历史/序号补齐；单节点行为不变。PUBLISH 0 subscribers 或失败导致 broker requeue，部分网关断开不阻碍其他节点；任何掉线通知从历史恢复。
+- 跨网关已读、房间变更与撤销通知；SQL 会话撤销是权威，远端通知 best effort，重订阅时关闭现有连接并重新鉴权，25s 复核保留。暂时只提供本节点在线状态（前端明确标识），限制消息正文由 HTTP 提供，避免远端撤销通知丢失时泄漏正文；不承诺立即断开所有旧连接。当前每网关独立查询 DB，尚未优化全网 presence 和定向路由。
+- 新增 Redis 安全命名空间/协议校验、有界连接、subscribe ACK/idle ping/重连、loopback 聚合诊断；两套独立网关 Compose overlay 与可配置宿主机端口。禁止 legacy 与 cluster 混跑同一 DB；旧单节点正文基准不用于集群模式。
+- 本地 gofmt、Vue/TS typecheck/Vite、Prettier、chat/cluster/loadtest go vet、8 个非网络 race 用例通过；真实 PG/MQ/Redis、两进程浏览器与 Redis 容器停机故障实验由 CI 验证，尚不预先宣称结果。未修改用户 .env.local 或开发数据库。
+- 学习资料：[V0.4 Redis 跨网关](learning/v0.4-redis-gateway.md)、[ADR 008](decisions/0008-redis-gateway-notices.md)。待实测验收后继续实现 Redis 在线租约/TTL 与定向路由。

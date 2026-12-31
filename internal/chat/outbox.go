@@ -162,21 +162,29 @@ func RunOutboxObserved(ctx context.Context, store OutboxStore, pub ConfirmPublis
 // supplied by the broker. Events can reach the consumer before published_at
 // is updated: the confirmed-publish marker is not a consume prerequisite.
 func (s *Server) NotifyOutboxMessage(ctx context.Context, eventID string) error {
+	m, room, err := s.lookupOutboxMessage(ctx, eventID)
+	if err != nil {
+		return err
+	}
+	s.hub.publish(Event{Type: "message", Message: &m}, room)
+	return nil
+}
+
+func (s *Server) lookupOutboxMessage(ctx context.Context, eventID string) (Message, Room, error) {
 	pg, ok := s.store.(*PostgresStore)
 	if !ok || !pg.outbox {
-		return errors.New("outbox mode required")
+		return Message{}, Room{}, errors.New("outbox mode required")
 	}
 	var m Message
 	err := pg.db.QueryRowContext(ctx, `SELECT m.id,m.room_id,m.room_seq,m.sender_id,u.username,m.client_id,m.content,m.created_at
 FROM message_outbox o JOIN messages m ON m.id=o.message_id JOIN users u ON u.id=m.sender_id WHERE o.event_id=$1`, eventID).
 		Scan(&m.ID, &m.RoomID, &m.Seq, &m.SenderID, &m.Sender, &m.ClientID, &m.Content, &m.CreatedAt)
 	if err != nil {
-		return dbErr(err)
+		return Message{}, Room{}, dbErr(err)
 	}
 	room, err := pg.RoomForUser(ctx, m.RoomID, m.SenderID)
 	if err != nil {
-		return err
+		return Message{}, Room{}, err
 	}
-	s.hub.publish(Event{Type: "message", Message: &m}, room)
-	return nil
+	return m, room, nil
 }

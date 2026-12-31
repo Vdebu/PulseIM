@@ -5,6 +5,7 @@ export interface User {
 
 export interface Contact extends User {
   online: boolean;
+  online_scope?: "gateway";
 }
 
 export interface LoginSession {
@@ -44,6 +45,7 @@ export interface Message {
 
 export type ChatEvent =
   | { type: "message"; message: Message }
+  | { type: "message_available"; room_id: number }
   | { type: "rooms_changed" }
   | { type: "read_changed"; room_id: number };
 

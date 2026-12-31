@@ -26,6 +26,7 @@ type Server struct {
 	store         Store
 	hub           *Hub
 	asyncMessages bool
+	cluster       ClusterPublisher
 }
 
 func NewServer(store Store) *Server {
@@ -157,14 +158,19 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request, _ User, _ Session
 	}
 	type contact struct {
 		User
-		Online bool `json:"online"`
+		Online      bool   `json:"online"`
+		OnlineScope string `json:"online_scope,omitempty"`
 	}
 	// No Hub mutex is held during SQL or response serialization. Presence is
 	// a point-in-time view, not a durable delivery guarantee.
 	online := s.hub.onlineUsers()
+	scope := ""
+	if s.cluster != nil {
+		scope = "gateway"
+	}
 	out := make([]contact, 0, len(v))
 	for _, u := range v {
-		out = append(out, contact{User: u, Online: online[u.ID]})
+		out = append(out, contact{User: u, Online: online[u.ID], OnlineScope: scope})
 	}
 	writeJSON(w, 200, out)
 }
@@ -176,7 +182,7 @@ func (s *Server) rooms(w http.ResponseWriter, r *http.Request, u User, _ Session
 	}
 	writeJSON(w, 200, v)
 }
-func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, _ User, _ Session) {
+func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, u User, _ Session) {
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -193,7 +199,7 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request, _ User, _ Se
 		storageError(w, err)
 		return
 	}
-	s.hub.publish(Event{Type: "rooms_changed"}, room)
+	s.notifyRoom(r.Context(), room, u.ID)
 	writeJSON(w, 201, room)
 }
 func (s *Server) direct(w http.ResponseWriter, r *http.Request, u User, _ Session) {
@@ -208,7 +214,7 @@ func (s *Server) direct(w http.ResponseWriter, r *http.Request, u User, _ Sessio
 		storageError(w, err)
 		return
 	}
-	s.hub.publish(Event{Type: "rooms_changed"}, room)
+	s.notifyRoom(r.Context(), room, u.ID)
 	writeJSON(w, 200, room)
 }
 func (s *Server) authorizedRoom(w http.ResponseWriter, r *http.Request, u User) (Room, bool) {
@@ -289,7 +295,9 @@ func (s *Server) markRead(w http.ResponseWriter, r *http.Request, u User, _ Sess
 	}
 	if advanced {
 		event := Event{Type: "read_changed", RoomID: room.ID}
-		if room.Kind == "direct" {
+		if s.cluster != nil {
+			s.notifyCluster(r.Context(), ClusterNotice{Version: 1, Kind: "read", RoomID: room.ID, UserID: u.ID})
+		} else if room.Kind == "direct" {
 			s.hub.publish(event, room)
 		} else {
 			s.hub.publishToUser(event, u.ID)

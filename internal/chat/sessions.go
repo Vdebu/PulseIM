@@ -84,7 +84,7 @@ func (s *Server) newSession(w http.ResponseWriter, r *http.Request, u User) {
 		return
 	}
 	if replaced != 0 {
-		s.hub.disconnect(replaced)
+		s.disconnectSession(r.Context(), replaced)
 	}
 	setSessionCookie(w, r, token, session.ExpiresAt, int(sessionTTL.Seconds()))
 	writeJSON(w, 200, u)
@@ -125,7 +125,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, u User, session 
 		sessionUnavailable(w, err)
 		return
 	}
-	s.hub.disconnect(session.ID)
+	s.disconnectSession(r.Context(), session.ID)
 	clearSessionCookie(w, r)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
@@ -161,7 +161,7 @@ func (s *Server) revokeSession(w http.ResponseWriter, r *http.Request, u User, c
 		}
 		return
 	}
-	s.hub.disconnect(id)
+	s.disconnectSession(r.Context(), id)
 	if id == current.ID {
 		clearSessionCookie(w, r)
 	}

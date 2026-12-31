@@ -273,6 +273,9 @@ export function useChat() {
         const item = value.message;
         if (active.value?.id === item.room_id) scheduleHistory();
         scheduleRooms();
+      } else if (value.type === "message_available") {
+        if (active.value?.id === value.room_id) scheduleHistory();
+        scheduleRooms();
       }
     };
     ws.onclose = () => {
