@@ -12,6 +12,7 @@ import (
 
 	"github.com/Vdebu/PulseIM/internal/chat"
 	"github.com/Vdebu/PulseIM/internal/messagerpc"
+	"github.com/Vdebu/PulseIM/internal/observability"
 	"google.golang.org/grpc"
 )
 
@@ -23,6 +24,10 @@ func main() {
 }
 
 func run() error {
+	metricsAddr := os.Getenv("PULSE_METRICS_ADDR")
+	if err := observability.ValidateAddress(metricsAddr); err != nil {
+		return err
+	}
 	addr := os.Getenv("PULSE_MESSAGE_LISTEN")
 	if addr == "" {
 		addr = "127.0.0.1:0"
@@ -52,7 +57,18 @@ func run() error {
 		return errors.New("cannot initialize message service PostgreSQL")
 	}
 	defer store.Close()
-	server, err := messagerpc.NewServerWithLimit(store, token, limit)
+	var observe grpc.UnaryServerInterceptor
+	if metricsAddr != "" {
+		exporter := observability.NewMessage(store, limit)
+		metricsListener, err := observability.Listen(metricsAddr, exporter.Handler())
+		if err != nil {
+			return err
+		}
+		defer metricsListener.Close()
+		slog.Info("metrics listening", "address", metricsListener.Addr)
+		observe = exporter.Interceptor
+	}
+	server, err := messagerpc.NewServerWithObserver(store, token, limit, observe)
 	if err != nil {
 		return err
 	}

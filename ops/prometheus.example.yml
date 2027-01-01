@@ -1,0 +1,17 @@
+# Local native Prometheus example. Copy this file and replace both targets
+# with the actual loopback addresses printed by PulseIM metrics listeners.
+# Remove the message job when using the single-process mode. Do not expose
+# these targets to the public network or reuse a port already in use.
+global:
+  scrape_interval: 10s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: pulseim-gateway
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['127.0.0.1:19091']
+  - job_name: pulseim-message
+    metrics_path: /metrics
+    static_configs:
+      - targets: ['127.0.0.1:19092']

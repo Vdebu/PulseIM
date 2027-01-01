@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.5 第三阶段（独立进程故障演练与连接预算）
+## 当前阶段：V0.6 第一阶段（统一 Prometheus 指标）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -20,6 +20,7 @@
 - 可选独立本机 gRPC 消息写命令，保持 HTTP API、原 SQL 事务和 Outbox，明确 RPC deadline、503/504 及幂等重试；仍共享数据库
 - RPC 双侧有界并发、快速拒绝、熔断与唯一半开探测；可选本机 `/internal/rpc` 聚合诊断，不自动重试或回退
 - PostgreSQL 连接池按进程配置独立配额；可复现真实消息服务强杀、同地址恢复与幂等重试实验（真实验收见开发日志）
+- 可选本机 Prometheus 指标：HTTP 直方图、WebSocket 连接、RPC 状态、SQL 连接池、MQ/Outbox 与 Redis 聚合指标；独立端口、低基数标签、后台采样
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -164,6 +165,10 @@ RPC 默认网关与消息服务分别最多 16 个在途写调用（无排队）
 
 两个 PostgreSQL 进程可各自在启动终端设置 `PULSE_DB_MAX_OPEN_CONNS`（1–100，默认20）、`PULSE_DB_MAX_IDLE_CONNS`（0–max open，默认不超过5），保留原默认行为。预算是每进程的，不是全局限流；需汇总全部实例并预留数据库其他客户端连接。隔离测试库可执行 `go test -v -count=1 -tags rpcprocess ./internal/messagerpc -run '^TestRPCProcessCrashRecovery$' -timeout 4m`，只强杀测试自己创建的进程，不影响开发实例。详见[进程恢复与连接池实验](docs/learning/v0.5-process-recovery-budget.md)与[ADR 013](docs/decisions/0013-per-process-db-budget.md)。
 
+### V0.6 Prometheus 指标（可选）
+
+在网关和/或消息进程的启动终端设置 `$env:PULSE_METRICS_ADDR = '127.0.0.1:0'`，从 `metrics listening` 日志读取各自实际地址，再访问 `/metrics`。不设置则默认禁用；只允许字面量 loopback，不暴露在业务 HTTP 端口。可在已安装的本机 Prometheus 中复制 [配置示例](ops/prometheus.example.yml)，将 targets 改成实际地址。Outbox 5 秒间隔后台采样、1 秒 SQL timeout，失败省略积压值；共享库积压不能跨网关求和。详见[指标实验](docs/learning/v0.6-prometheus-metrics.md)及[ADR 014](docs/decisions/0014-low-cardinality-metrics.md)。Grafana、真实抓取服务器与链路追踪后续建设。
+
 ## 项目结构
 
 ```
@@ -172,6 +177,7 @@ cmd/pulsemessage/        独立本机 gRPC 消息写服务
 api/message/v1/           Protobuf 契约与生成的 Go stub
 internal/messagerpc/      gRPC 边界、服务认证、错误映射与故障测试
 internal/rpcguard/        进程级准入、熔断状态机和聚合快照
+internal/observability/   低基数 Prometheus 指标、缓存采样和本机 exporter
 cmd/pulsebench/          独立网络负载命令行
 internal/chat/           HTTP API、Hub、Store、认证及测试
   schema.sql             PostgreSQL 表与索引
@@ -181,6 +187,7 @@ internal/cluster/        Redis 通知出版/订阅、隔离命名空间、重连
 frontend/                Vue 3 + TypeScript、Vite、浏览器端到端测试
 internal/web/            embed 构建后的前端资源与静态 HTTP 服务
 docs/                    架构取舍、迭代和学习路线
+ops/                     本机 Prometheus 抓取配置示例
 .github/workflows/       自动化测试
 ```
 
@@ -191,7 +198,7 @@ docs/                    架构取舍、迭代和学习路线
 3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
 4. V0.4：Redis Pub/Sub 多网关通知与故障恢复；分布式在线租约；私聊定向路由与同口径小规模跨网关比较。
 5. V0.5：第一阶段拆出消息写命令（gRPC、超时、认证、失败结果与重试）；第二阶段实现双侧有界并发、熔断、诊断；第三阶段增加按进程连接池预算与真实二进制故障演练。用户及历史等仍在网关；后续按实际需要研究服务发现和跨主机安全。
-6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
+6. V0.6：第一阶段统一 Prometheus 指标及真实进程抓取检查；随后落实 Prometheus/Grafana、链路追踪、容量与故障实验。
 7. 最终交付：[交互式学习实验室](docs/learning/learning-lab-plan.md)，结合真实源码、消息链路模拟、故障实验、自测及面试复习。
 
 WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补齐遗漏，非活动会话同步未读摘要，进入会话默认打开最新页。MQ 模式提供可重试的异步通知，不是端到端 exactly-once 或用户送达保证。定向仅是私聊通知优化，索引陈旧时可能遗漏提示；未知或失败退化广播，接收端独立鉴权，浏览器通过定期历史同步恢复。分布式在线状态为最终一致，租约/路由脚本支持独立 Redis，不支持 Redis Cluster 分片。集群容量、生产安全与限流尚未完成。不要将本阶段作为公网生产环境使用。
@@ -224,6 +231,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [ADR 012：RPC 隔离与熔断](docs/decisions/0012-rpc-overload-and-circuit.md) | 双侧快速拒绝，不自动重试或回退 |
 | [V0.5 实际进程故障与连接池预算](docs/learning/v0.5-process-recovery-budget.md) | 真进程强杀、同地址恢复、SQL 等待与连接预算 |
 | [ADR 013：按进程分配连接预算](docs/decisions/0013-per-process-db-budget.md) | 独立配额、共享数据库限制和资源等待 |
+| [V0.6 Prometheus 指标](docs/learning/v0.6-prometheus-metrics.md) | Counter/Gauge/Histogram、固定路由标签、低频积压采样与故障指标 |
+| [ADR 014：低基数监控](docs/decisions/0014-low-cardinality-metrics.md) | 独立本机 exporter、不让 scrape 查询 SQL |
 | [交互式学习实验室计划](docs/learning/learning-lab-plan.md) | 最终交付课程、故障模拟、自测与源码导航 |
 | [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |

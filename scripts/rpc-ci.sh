@@ -26,7 +26,7 @@ export PULSE_MQ_QUEUE="pulseim.rpc.ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
 export PULSE_MESSAGE_RPC_TOKEN
 PULSE_MESSAGE_RPC_TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
 # Both listeners choose actual ephemeral ports; no guessed reservation.
-PULSE_MESSAGE_LISTEN=127.0.0.1:0 "$temp/pulsemessage" > "$temp/message.log" 2>&1 &
+PULSE_MESSAGE_LISTEN=127.0.0.1:0 PULSE_METRICS_ADDR=127.0.0.1:0 "$temp/pulsemessage" > "$temp/message.log" 2>&1 &
 message_pid=$!
 get_addr() {
   local log=$1 marker=$2 pid=$3 addr
@@ -40,7 +40,7 @@ get_addr() {
 }
 export PULSE_MESSAGE_RPC_ADDR
 PULSE_MESSAGE_RPC_ADDR=$(get_addr "$temp/message.log" "message RPC listening" "$message_pid")
-PULSE_ADDR=127.0.0.1:0 PULSE_RPC_DIAGNOSTICS=1 ./pulseim > "$temp/gateway.log" 2>&1 &
+PULSE_ADDR=127.0.0.1:0 PULSE_RPC_DIAGNOSTICS=1 PULSE_METRICS_ADDR=127.0.0.1:0 ./pulseim > "$temp/gateway.log" 2>&1 &
 gateway_pid=$!
 gateway_addr=$(get_addr "$temp/gateway.log" "PulseIM listening" "$gateway_pid")
 export PULSE_E2E_URL="http://$gateway_addr"

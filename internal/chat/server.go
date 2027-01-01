@@ -37,21 +37,37 @@ func NewServer(store Store) *Server {
 	return s
 }
 func (s *Server) Handler() http.Handler {
+	return s.HandlerWithMiddleware(nil)
+}
+
+// RouteMiddleware receives only the registered method/path template. WebSocket
+// upgrades intentionally bypass it: a socket's lifetime is not HTTP latency,
+// and wrapping its writer must not accidentally hide Hijacker.
+type RouteMiddleware func(pattern string, next http.Handler) http.Handler
+
+func (s *Server) HandlerWithMiddleware(middleware RouteMiddleware) http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	m.HandleFunc("POST /api/register", s.register)
-	m.HandleFunc("POST /api/login", s.login)
-	m.HandleFunc("POST /api/logout", s.auth(s.logout))
-	m.HandleFunc("GET /api/me", s.auth(s.me))
-	m.HandleFunc("GET /api/sessions", s.auth(s.listSessions))
-	m.HandleFunc("DELETE /api/sessions/{id}", s.auth(s.revokeSession))
-	m.HandleFunc("GET /api/users", s.auth(s.users))
-	m.HandleFunc("GET /api/rooms", s.auth(s.rooms))
-	m.HandleFunc("POST /api/rooms", s.auth(s.createRoom))
-	m.HandleFunc("POST /api/direct", s.auth(s.direct))
-	m.HandleFunc("GET /api/rooms/{id}/messages", s.auth(s.history))
-	m.HandleFunc("POST /api/rooms/{id}/messages", s.auth(s.send))
-	m.HandleFunc("PUT /api/rooms/{id}/read", s.auth(s.markRead))
+	handle := func(pattern string, handler http.HandlerFunc) {
+		var h http.Handler = handler
+		if middleware != nil {
+			h = middleware(pattern, h)
+		}
+		m.Handle(pattern, h)
+	}
+	handle("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	handle("POST /api/register", s.register)
+	handle("POST /api/login", s.login)
+	handle("POST /api/logout", s.auth(s.logout))
+	handle("GET /api/me", s.auth(s.me))
+	handle("GET /api/sessions", s.auth(s.listSessions))
+	handle("DELETE /api/sessions/{id}", s.auth(s.revokeSession))
+	handle("GET /api/users", s.auth(s.users))
+	handle("GET /api/rooms", s.auth(s.rooms))
+	handle("POST /api/rooms", s.auth(s.createRoom))
+	handle("POST /api/direct", s.auth(s.direct))
+	handle("GET /api/rooms/{id}/messages", s.auth(s.history))
+	handle("POST /api/rooms/{id}/messages", s.auth(s.send))
+	handle("PUT /api/rooms/{id}/read", s.auth(s.markRead))
 	m.HandleFunc("GET /api/ws", s.auth(s.socket))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

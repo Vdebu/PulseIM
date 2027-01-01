@@ -33,6 +33,12 @@ func NewServer(writer chat.MessageWriter, token string) (*grpc.Server, error) {
 // NewServerWithLimit sets a process-wide, non-queueing bound, shared across
 // all gateway connections. Authentication precedes admission.
 func NewServerWithLimit(writer chat.MessageWriter, token string, limit int) (*grpc.Server, error) {
+	return NewServerWithObserver(writer, token, limit, nil)
+}
+
+// NewServerWithObserver optionally measures the complete unary path, including
+// authentication and capacity rejections, before the existing admission logic.
+func NewServerWithObserver(writer chat.MessageWriter, token string, limit int, observe grpc.UnaryServerInterceptor) (*grpc.Server, error) {
 	if writer == nil {
 		return nil, errors.New("message RPC requires a writer")
 	}
@@ -43,29 +49,34 @@ func NewServerWithLimit(writer chat.MessageWriter, token string, limit int) (*gr
 		return nil, errors.New("invalid message RPC server concurrency limit")
 	}
 	slots := make(chan struct{}, limit)
+	admit := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+		md, ok := metadata.FromIncomingContext(ctx)
+		tokens := md.Get(tokenHeader)
+		if !ok || len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(token)) != 1 {
+			return nil, status.Error(codes.Unauthenticated, "invalid service credentials")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, status.FromContextError(err).Err()
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			return nil, status.Error(codes.ResourceExhausted, "message service at capacity")
+		}
+		work, cancel := context.WithTimeout(ctx, DefaultTimeout)
+		defer cancel()
+		return next(work, req)
+	}
+	chain := []grpc.UnaryServerInterceptor{admit}
+	if observe != nil {
+		chain = append([]grpc.UnaryServerInterceptor{observe}, chain...)
+	}
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(maxMessageSize),
 		grpc.MaxSendMsgSize(maxMessageSize),
 		grpc.ConnectionTimeout(DefaultTimeout),
-		grpc.UnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
-			md, ok := metadata.FromIncomingContext(ctx)
-			tokens := md.Get(tokenHeader)
-			if !ok || len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), []byte(token)) != 1 {
-				return nil, status.Error(codes.Unauthenticated, "invalid service credentials")
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, status.FromContextError(err).Err()
-			}
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				return nil, status.Error(codes.ResourceExhausted, "message service at capacity")
-			}
-			work, cancel := context.WithTimeout(ctx, DefaultTimeout)
-			defer cancel()
-			return next(work, req)
-		}),
+		grpc.ChainUnaryInterceptor(chain...),
 	)
 	messagev1.RegisterMessageServiceServer(server, &service{writer: writer})
 	return server, nil

@@ -33,6 +33,29 @@ type BenchmarkDBStats struct {
 	RoomLockNanos   uint64 `json:"room_lock_query_ns"`
 }
 
+type ConnectionStats struct {
+	Active, Pending, OnlineUsers int
+	Evictions                    uint64
+}
+
+// ConnectionSnapshot and DatabaseSnapshot do not issue queries. The same
+// process-local measurements are shared by JSON diagnostics and Prometheus.
+func (s *Server) ConnectionSnapshot() ConnectionStats {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	stats := ConnectionStats{OnlineUsers: len(s.hub.online), Evictions: s.hub.evicted}
+	for _, n := range s.hub.online {
+		stats.Active += n
+	}
+	stats.Pending = len(s.hub.clients) - stats.Active
+	return stats
+}
+
+func (pg *PostgresStore) DatabaseSnapshot() BenchmarkDBStats {
+	db := pg.db.Stats()
+	return BenchmarkDBStats{Open: db.OpenConnections, InUse: db.InUse, Idle: db.Idle, MaxOpen: db.MaxOpenConnections, WaitCount: db.WaitCount, WaitNanos: int64(db.WaitDuration), RoomLockQueries: pg.lockQueries.Load(), RoomLockNanos: pg.lockNanos.Load()}
+}
+
 func (s *Server) BenchmarkHandler() http.Handler {
 	return s.DiagnosticsHandler(nil)
 }
@@ -46,14 +69,8 @@ func (s *Server) DiagnosticsHandler(metrics *DeliveryMetrics) http.Handler {
 		var mem runtime.MemStats
 		runtime.ReadMemStats(&mem)
 		stats := BenchmarkStats{Mode: "memory", Goroutines: runtime.NumGoroutine(), HeapBytes: mem.HeapAlloc, GoSysBytes: mem.Sys}
-		s.hub.mu.Lock()
-		stats.OnlineUsers = len(s.hub.online)
-		for _, n := range s.hub.online {
-			stats.Connections += n
-		}
-		stats.Pending = len(s.hub.clients) - stats.Connections
-		stats.Evictions = s.hub.evicted
-		s.hub.mu.Unlock()
+		connections := s.ConnectionSnapshot()
+		stats.OnlineUsers, stats.Connections, stats.Pending, stats.Evictions = connections.OnlineUsers, connections.Active, connections.Pending, connections.Evictions
 		if pg, ok := s.store.(*PostgresStore); ok {
 			stats.Mode = "postgres"
 			if pg.outbox && metrics != nil {
@@ -68,8 +85,8 @@ func (s *Server) DiagnosticsHandler(metrics *DeliveryMetrics) http.Handler {
 				stats.Mode = "postgres-mq"
 				stats.MQ = &MQDiagnostics{Backlog: b, Counters: metrics.Snapshot()}
 			}
-			db := pg.db.Stats()
-			stats.DB = &BenchmarkDBStats{Open: db.OpenConnections, InUse: db.InUse, Idle: db.Idle, MaxOpen: db.MaxOpenConnections, WaitCount: db.WaitCount, WaitNanos: int64(db.WaitDuration), RoomLockQueries: pg.lockQueries.Load(), RoomLockNanos: pg.lockNanos.Load()}
+			db := pg.DatabaseSnapshot()
+			stats.DB = &db
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, stats)

@@ -1,4 +1,4 @@
-# 架构与演进依据（含 V0.5 第三阶段）
+# 架构与演进依据（含 V0.6 第一阶段）
 
 ## 消息流（直接投递模式）
 
@@ -43,6 +43,10 @@ V0.5 将发送请求的写命令抽象为 MessageWriter；开启 gRPC 时，由�
 第二阶段网关在 RPC 写调用前获取 Guard Permit，无排队地实施并发容量与熔断；消息进程认证后拥有跨所有客户端的全局信号量。超额、熔断及非业务依赖失败以 503 表明结果无法确认。单探测、generation、调用方取消/业务错误/过载分类保证状态不被旧结果误改变。显式 loopback `/internal/rpc` 暴露过程计数，非 readiness 或跨进程 trace。详见 [ADR 012](decisions/0012-rpc-overload-and-circuit.md)。
 
 第三阶段两个进程各自校验并配置 PostgreSQL 最大打开/空闲连接数；默认 20/5 不变。RPC 并发、连接池、MQ worker 为三个不同的进程级约束，不能将任一个当成集群全局预算。真实进程演练明确区分进程强杀、网关存活、历史查询及 broker 确认，复用原地址和 client_id 验证恢复；参见 [ADR 013](decisions/0013-per-process-db-budget.md) 与 [实验](learning/v0.5-process-recovery-budget.md)。
+
+## V0.6 统一观测边界
+
+两个进程显式启用独立本机 `/metrics` listener，官方 Prometheus 私有 registry 汇总运行时、已注册 REST、WebSocket Hub、数据库 pool、RPC、MQ 与 Redis 指标。消息服务 unary interceptor 覆盖认证与准入拒绝，网关 RPC 由 Guard 快照映射；REST 固定路由模板而非 ID 或原始 URL，WS 生命周期单独统计。共享 Outbox 由每个监控启用的 MQ 网关低频采样缓存，抓取不连接依赖，失败隐藏 backlog 并提供采样成功状态和时间戳。监控可抓取不等于业务依赖可用；没有新增公网端点或 trace。见 [ADR 014](decisions/0014-low-cardinality-metrics.md)。
 
 ## HTTP API
 

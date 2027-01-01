@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +170,28 @@ func fetchProcessJSON(t *testing.T, c *http.Client, base, path string, dst any) 
 	}
 }
 
+func scrapeProcess(t *testing.T, c *http.Client, addr string, samples ...string) string {
+	t.Helper()
+	r, err := c.Get("http://" + addr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), "text/plain") {
+		t.Fatal("invalid metrics HTTP response", r.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range samples {
+		if !strings.Contains(string(body), sample) {
+			t.Fatalf("missing process metric %q", sample)
+		}
+	}
+	return string(body)
+}
+
 func TestRPCProcessCrashRecovery(t *testing.T) {
 	if !loopbackURL(os.Getenv("TEST_DATABASE_URL")) || os.Getenv("TEST_DATABASE_URL") == os.Getenv("DATABASE_URL") {
 		t.Fatal("explicit dedicated local TEST_DATABASE_URL required; never use the development database")
@@ -184,16 +208,18 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	}
 	token := hex.EncodeToString(secret)
 	messageSettings := map[string]string{"DATABASE_URL": dsn, "PULSE_MESSAGE_RPC_TOKEN": token,
-		"PULSE_MESSAGE_LISTEN": "127.0.0.1:0", "PULSE_DB_MAX_OPEN_CONNS": "2", "PULSE_DB_MAX_IDLE_CONNS": "1", "PULSE_RPC_SERVER_MAX_INFLIGHT": "2"}
+		"PULSE_MESSAGE_LISTEN": "127.0.0.1:0", "PULSE_DB_MAX_OPEN_CONNS": "2", "PULSE_DB_MAX_IDLE_CONNS": "1", "PULSE_RPC_SERVER_MAX_INFLIGHT": "2", "PULSE_METRICS_ADDR": "127.0.0.1:0"}
 	message := startTestProcess(t, ctx, messageBin, messageSettings)
 	addr := message.waitAddress(t, "message RPC listening", "db_max_open=2 db_max_idle=1")
+	messageMetrics := message.waitAddress(t, "metrics listening", "db_max_open=2 db_max_idle=1")
 	gateway := startTestProcess(t, ctx, gatewayBin, map[string]string{
 		"DATABASE_URL": dsn, "PULSE_ADDR": "127.0.0.1:0", "PULSE_MESSAGE_RPC_ADDR": addr, "PULSE_MESSAGE_RPC_TOKEN": token,
 		"PULSE_AMQP_URL": broker, "PULSE_MQ_QUEUE": fmt.Sprintf("pulseim.rpc.process.%x", time.Now().UnixNano()), "PULSE_MQ_RELAY_WORKERS": "1", "PULSE_MQ_CONSUMER_WORKERS": "1",
 		"PULSE_DB_MAX_OPEN_CONNS": "4", "PULSE_DB_MAX_IDLE_CONNS": "2", "PULSE_RPC_DIAGNOSTICS": "1", "PULSE_MQ_DIAGNOSTICS": "1",
-		"PULSE_RPC_CLIENT_MAX_INFLIGHT": "2", "PULSE_RPC_FAILURE_THRESHOLD": "3", "PULSE_RPC_COOLDOWN_MS": "4000",
+		"PULSE_RPC_CLIENT_MAX_INFLIGHT": "2", "PULSE_RPC_FAILURE_THRESHOLD": "3", "PULSE_RPC_COOLDOWN_MS": "4000", "PULSE_METRICS_ADDR": "127.0.0.1:0",
 	})
 	base := "http://" + gateway.waitAddress(t, "PulseIM listening", "db_max_open=4 db_max_idle=2")
+	gatewayMetrics := gateway.waitAddress(t, "metrics listening", "db_max_open=4 db_max_idle=2")
 	a, b, outsider := httpClient(t), httpClient(t), httpClient(t)
 	var bob chat.User
 	for _, u := range []struct {
@@ -210,6 +236,13 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	nextPayload := map[string]string{"client_id": "process_retry_01", "content": "after process restart"}
 	var first, second, replay chat.Message
 	needStatus(t, request(t, a, base, "POST", path, firstPayload, &first), 201)
+	metricsBody := scrapeProcess(t, a, gatewayMetrics, `pulseim_http_requests_total{code="201",route="POST /api/rooms/{id}/messages"} 1`, `pulseim_db_connections_max 4`, `pulseim_rpc_circuit_state{state="closed"} 1`)
+	for _, value := range []string{firstPayload["client_id"], firstPayload["content"], token, "alice_process"} {
+		if strings.Contains(metricsBody, value) {
+			t.Fatal("sensitive request data leaked in metrics")
+		}
+	}
+	scrapeProcess(t, a, messageMetrics, `pulseim_rpc_server_requests_total{code="OK"} 1`, `pulseim_db_connections_max 2`)
 	var dbStats chat.BenchmarkStats
 	fetchProcessJSON(t, a, base, "/internal/mq", &dbStats)
 	if dbStats.DB == nil || dbStats.DB.MaxOpen != 4 {
@@ -232,6 +265,7 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	if rejected.RejectedCircuit != opened.RejectedCircuit+1 || rejected.Admitted != opened.Admitted {
 		t.Fatalf("open circuit did not reject locally: %+v -> %+v", opened, rejected)
 	}
+	scrapeProcess(t, a, gatewayMetrics, `pulseim_rpc_circuit_state{state="open"} 1`, `pulseim_rpc_client_circuit_rejections_total 1`)
 	var history []chat.Message
 	needStatus(t, request(t, b, base, "GET", path, nil, &history), 200)
 	if len(history) != 1 || history[0].ID != first.ID {
@@ -247,6 +281,7 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	if got := restarted.waitAddress(t, "message RPC listening", "db_max_open=2 db_max_idle=1"); got != addr {
 		t.Fatal("restart did not bind original RPC address")
 	}
+	restartedMetrics := restarted.waitAddress(t, "metrics listening", "db_max_open=2 db_max_idle=1")
 	start := time.Now()
 	for {
 		code := request(t, a, base, "POST", path, nextPayload, &second)
@@ -275,6 +310,8 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	if recovered.State != rpcguard.Closed || recovered.HalfOpened == 0 || recovered.Recovered == 0 || recovered.InFlight != 0 || recovered.Admitted != recovered.Completed {
 		t.Fatalf("circuit did not recover cleanly: %+v", recovered)
 	}
+	scrapeProcess(t, a, gatewayMetrics, `pulseim_rpc_circuit_state{state="closed"} 1`, `pulseim_rpc_client_in_flight 0`)
+	scrapeProcess(t, a, restartedMetrics, `pulseim_rpc_server_requests_total{code="OK"}`, `pulseim_db_connections_max 2`)
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal("cannot inspect isolated SQL schema")
@@ -298,5 +335,28 @@ func TestRPCProcessCrashRecovery(t *testing.T) {
 	if !realBroker && published != 0 {
 		t.Fatal("unexpected confirmation from rejecting AMQP listener")
 	}
+	// Wait for the asynchronous cache to reflect the finished SQL state. Do not
+	// use a scrape as a database query or assume the current sample is fresh.
+	wantPending := 2 - published
+	minSampleTime := float64(time.Now().Unix() + 1)
+	deadline := time.Now().Add(12 * time.Second)
+	for {
+		body := scrapeProcess(t, a, gatewayMetrics)
+		fresh := false
+		for _, line := range strings.Split(body, "\n") {
+			if value, ok := strings.CutPrefix(line, "pulseim_outbox_sample_last_success_timestamp_seconds "); ok {
+				n, err := strconv.ParseFloat(value, 64)
+				fresh = err == nil && n >= minSampleTime
+			}
+		}
+		if fresh && strings.Contains(body, "pulseim_outbox_sample_success 1\n") && strings.Contains(body, fmt.Sprintf("pulseim_outbox_pending %d\n", wantPending)) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("outbox sampler did not converge to SQL cardinality")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Log("PROMETHEUS_PROCESS_METRICS_OK: real process scrapes, circuit open/closed, independent pools, REST template, cached outbox, no sensitive labels")
 	t.Logf("RPC_PROCESS_CRASH_OK: real_broker=%v gateway_alive=true history_available=true messages=%d outbox=%d published=%d recovery_after_listen_ms=%d opened=%d probes=%d recovered=%d locally_rejected=%d", realBroker, messages, outbox, published, recoveryMS, recovered.Opened, recovered.HalfOpened, recovered.Recovered, recovered.RejectedCircuit)
 }

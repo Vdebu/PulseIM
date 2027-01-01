@@ -17,11 +17,17 @@ import (
 	"github.com/Vdebu/PulseIM/internal/cluster"
 	"github.com/Vdebu/PulseIM/internal/messagerpc"
 	"github.com/Vdebu/PulseIM/internal/mq"
+	"github.com/Vdebu/PulseIM/internal/observability"
 	"github.com/Vdebu/PulseIM/internal/rpcguard"
 	"github.com/Vdebu/PulseIM/internal/web"
 )
 
 func main() {
+	metricsAddr := os.Getenv("PULSE_METRICS_ADDR")
+	if err := observability.ValidateAddress(metricsAddr); err != nil {
+		slog.Error("invalid metrics configuration", "error", err)
+		os.Exit(1)
+	}
 	addr := os.Getenv("PULSE_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -105,6 +111,7 @@ func main() {
 		os.Exit(1)
 	}
 	var messagePolicy rpcguard.Policy
+	var rpcSnapshot func() rpcguard.Snapshot
 	if messageAddr != "" {
 		if !queued || benchmarkEnabled() {
 			slog.Error("external message RPC requires PostgreSQL outbox and RabbitMQ; benchmark mode is unsupported")
@@ -174,6 +181,7 @@ func main() {
 			os.Exit(1)
 		}
 		defer client.Close()
+		rpcSnapshot = client.Snapshot
 		if err := app.UseMessageWriter(client); err != nil {
 			slog.Error("message RPC setup failed", "error", err)
 			os.Exit(1)
@@ -184,7 +192,28 @@ func main() {
 		slog.Info("external message write service enabled", "address", messageAddr, "max_in_flight", messagePolicy.MaxInFlight)
 	}
 	metrics := &chat.DeliveryMetrics{}
-	mux.Handle("/api/", app.Handler())
+	var exporter *observability.Gateway
+	if metricsAddr != "" {
+		var delivery *chat.DeliveryMetrics
+		if queued {
+			delivery = metrics
+		}
+		var redisSnapshot func() cluster.Stats
+		if bus != nil {
+			redisSnapshot = bus.Snapshot
+		}
+		exporter = observability.NewGateway(app, pg, delivery, rpcSnapshot, redisSnapshot)
+		metricsListener, err := observability.Listen(metricsAddr, exporter.Handler())
+		if err != nil {
+			slog.Error("metrics listener failed", "error", err)
+			os.Exit(1)
+		}
+		defer metricsListener.Close()
+		slog.Info("metrics listening", "address", metricsListener.Addr)
+		mux.Handle("/api/", app.HandlerWithMiddleware(exporter.Middleware))
+	} else {
+		mux.Handle("/api/", app.Handler())
+	}
 	if benchmarkEnabled() {
 		mux.Handle("/internal/benchmark", app.DiagnosticsHandler(metrics))
 		slog.Info("benchmark diagnostics enabled on loopback")
@@ -204,6 +233,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var workers sync.WaitGroup
+	if exporter != nil {
+		workers.Add(1)
+		go func() { defer workers.Done(); exporter.Run(ctx) }()
+	}
 	if clustered {
 		workers.Add(2)
 		go func() {

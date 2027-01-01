@@ -19,7 +19,7 @@
 | V0.3 可靠异步消息 | 数据写入与通知之间崩溃怎么办？消费失败怎么办？ | RabbitMQ、ACK、重试、死信、Outbox、幂等消费 | [Outbox/MQ](v0.3-outbox-rabbitmq.md)、[恢复及监控](v0.3-mq-recovery-benchmark.md) 已验证；实际对照见开发日志 |
 | V0.4 跨节点路由 | Alice、Bob 连接在不同实例，如何找到接收者？ | Redis、TTL、跨实例路由、重连状态 | [广播通知](v0.4-redis-gateway.md)、[分布式在线租约](v0.4-presence-leases.md)、[私聊定向路由](v0.4-targeted-routing.md) 已在真实 CI 验证；[三网关小对照](../benchmarks/2026-12-31-ci-targeted-routing.md)完成 |
 | V0.5 微服务 | 什么时候应该拆分？跨服务故障如何处理？ | RPC、服务边界、超时、故障隔离、连接池 | [第一阶段：独立本机消息写服务](v0.5-message-rpc.md)、[第二阶段：RPC 隔离与熔断](v0.5-rpc-governance.md)、[第三阶段：真实进程与连接预算](v0.5-process-recovery-budget.md)；完整结果见开发日志 |
-| V0.6 可观测性与性能 | 哪里慢、哪里丢、如何证明确实改善？ | 指标、追踪、压测、故障实验 | 待实现 |
+| V0.6 可观测性与性能 | 哪里慢、哪里丢、如何证明确实改善？ | 指标、追踪、压测、故障实验 | [第一阶段：统一 Prometheus 指标](v0.6-prometheus-metrics.md)；Grafana、追踪、容量实验待推进 |
 | 最终交互式学习实验室 | 如何将现有源码、失败用例与面试知识联系起来？ | 动画、预测、调试、实验、自测 | [计划](learning-lab-plan.md)，系统完结后制作 |
 
 从 [V0.1 关键流程与难点](v0.1-walkthrough.md) 开始；然后完成 [V0.1 动手实验](v0.1-labs.md)。每个版本的状态及实际测试记录以 [开发日志](../development-log.md) 为准。

@@ -11,7 +11,7 @@
 | RabbitMQ 与 Outbox | 可操作 Producer、relay、broker、consumer、ACK；注入发布超时/重复消费/断线 | 选择在某个步骤杀进程，预测 DB/Outbox/MQ 状态，验证恢复 |
 | Redis 跨网关 | A/B/C 网关、实时用户租约列表、ZSET score 和 Redis 时间轴；切换广播/定向、模拟目标缺失和部分发布、断开设备或中断 Redis | 修改心跳参数，预测路由集合、重复提示、遗漏通知与历史补齐；对照真实 Redis/PG/MQ 三网关通知计数 |
 | 微服务（V0.5 [消息写命令](v0.5-message-rpc.md)、[故障治理](v0.5-rpc-governance.md)、[进程恢复与连接预算](v0.5-process-recovery-budget.md)） | 从真实 RPC 边界构建调用图；调节双侧并发槽位、连续失败阈值、冷却时间、各进程 SQL 连接预算；模拟多请求竞争、迟到的旧结果和唯一半开探测 | 预测 open/half_open/closed、在途计数、503/504、幂等写入结果；复现 race、PG 连接等待及真实进程恢复用例 |
-| 性能与可观测性（待 V0.6） | 对照实际 benchmark 配置、延迟、吞吐、连接池、积压和追踪数据；点击瓶颈观察其原因 | 提出假设、设计同口径对照，验证并解释反直觉结果 |
+| 性能与可观测性（V0.6 [统一指标](v0.6-prometheus-metrics.md)） | 对照实际 benchmark 配置、延迟、吞吐、连接池、积压和追踪数据；模拟 Counter 重启、Histogram 桶、固定路由标签和采样失败，点击瓶颈观察其原因 | 提出假设、设计同口径对照，使用 PromQL 解释真实指标及反直觉结果 |
 
 ## 交互教学形式
 
