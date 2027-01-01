@@ -1,6 +1,6 @@
 # ADR 013：按进程分配 PostgreSQL 连接预算
 
-状态：已实现；真实 SQL 等待、独立进程故障恢复需通过 CI 验收。
+状态：已实现；真实 SQL 等待及独立进程故障恢复已通过 [CI #53093565608](https://github.com/Vdebu/PulseIM/actions/runs/53093565608)。
 
 ## 背景
 
