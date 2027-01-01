@@ -1,6 +1,6 @@
 # ADR 014：独立本机 Prometheus 指标与缓存积压采样
 
-状态：已实现，真实进程抓取由 CI 验收。
+状态：已实现；真实进程抓取与全量回归通过 [CI #53097509930](https://github.com/Vdebu/PulseIM/actions/runs/53097509930)。
 
 ## 背景
 
