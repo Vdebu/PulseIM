@@ -83,6 +83,8 @@ jobs:
           PULSE_E2E_URL=http://127.0.0.1:8080 npm run test:e2e -- chat.spec.ts
       - name: Browser E2E (separate gRPC message service)
         run: bash scripts/rpc-ci.sh
+      - name: Real message process crash and recovery
+        run: go test -v -count=1 -tags rpcprocess ./internal/messagerpc -run '^TestRPCProcessCrashRecovery$' -timeout 4m
       - name: Browser E2E (two Redis gateways)
         env:
           PULSE_CI_PG_CONTAINER: ${{ job.services.postgres.id }}

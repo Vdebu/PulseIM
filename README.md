@@ -2,7 +2,7 @@
 
 面向后端进阶学习的即时通讯系统。通过公开频道、私聊与可靠消息传输逐步学习 Go 并发、数据库、消息队列、分布式路由与微服务设计。
 
-## 当前阶段：V0.5 第二阶段（gRPC 消息写服务与故障治理）
+## 当前阶段：V0.5 第三阶段（独立进程故障演练与连接预算）
 
 - 用户注册、登录、退出（bcrypt 密码散列、HttpOnly 会话 Cookie）
 - 公开频道创建与列表、双人私聊（仅参与者可读取/接收）
@@ -19,6 +19,7 @@
 - 可选 Redis Pub/Sub 跨网关消息可用通知，私聊权限仍由 PostgreSQL 校验；支持跨网关已读提示、会话撤销通知及重订阅补齐
 - 可选独立本机 gRPC 消息写命令，保持 HTTP API、原 SQL 事务和 Outbox，明确 RPC deadline、503/504 及幂等重试；仍共享数据库
 - RPC 双侧有界并发、快速拒绝、熔断与唯一半开探测；可选本机 `/internal/rpc` 聚合诊断，不自动重试或回退
+- PostgreSQL 连接池按进程配置独立配额；可复现真实消息服务强杀、同地址恢复与幂等重试实验（真实验收见开发日志）
 - 内存存储（快速演示）及 PostgreSQL 存储（持久化）
 
 ## 快速体验（Windows / Linux）
@@ -161,6 +162,8 @@ $env:PULSE_ADDR = '127.0.0.1:0'
 
 RPC 默认网关与消息服务分别最多 16 个在途写调用（无排队），连续 3 个依赖失败打开熔断器，2 秒后最多一笔真实写请求探测。只在对应终端设置环境变量：网关 `PULSE_RPC_CLIENT_MAX_INFLIGHT`、`PULSE_RPC_FAILURE_THRESHOLD`、`PULSE_RPC_COOLDOWN_MS`；消息服务 `PULSE_RPC_SERVER_MAX_INFLIGHT`。网关显式 `PULSE_RPC_DIAGNOSTICS=1` 且绑定字面量 loopback 时，可访问 `GET /internal/rpc`；只显示本进程计数，不是依赖 readiness。超载和熔断均快速返回 503，不写本地备用消息。详见[故障治理实验](docs/learning/v0.5-rpc-governance.md)与[ADR 012](docs/decisions/0012-rpc-overload-and-circuit.md)。
 
+两个 PostgreSQL 进程可各自在启动终端设置 `PULSE_DB_MAX_OPEN_CONNS`（1–100，默认20）、`PULSE_DB_MAX_IDLE_CONNS`（0–max open，默认不超过5），保留原默认行为。预算是每进程的，不是全局限流；需汇总全部实例并预留数据库其他客户端连接。隔离测试库可执行 `go test -v -count=1 -tags rpcprocess ./internal/messagerpc -run '^TestRPCProcessCrashRecovery$' -timeout 4m`，只强杀测试自己创建的进程，不影响开发实例。详见[进程恢复与连接池实验](docs/learning/v0.5-process-recovery-budget.md)与[ADR 013](docs/decisions/0013-per-process-db-budget.md)。
+
 ## 项目结构
 
 ```
@@ -187,7 +190,7 @@ docs/                    架构取舍、迭代和学习路线
 2. V0.2：在线状态、持久化会话与登录设备管理、房间内提交序号与已读游标、多端同步与可重复负载测试已实现。
 3. V0.3：Transactional Outbox + RabbitMQ、停机恢复、网络对照以及有界并行投递；第三阶段回归与性能验收见开发日志。
 4. V0.4：Redis Pub/Sub 多网关通知与故障恢复；分布式在线租约；私聊定向路由与同口径小规模跨网关比较。
-5. V0.5：第一阶段拆出消息写命令（gRPC、超时、认证、失败结果与重试）；第二阶段实现双侧有界并发、熔断、诊断。用户及历史等仍在网关；后续按实际需要研究服务发现和跨主机安全。
+5. V0.5：第一阶段拆出消息写命令（gRPC、超时、认证、失败结果与重试）；第二阶段实现双侧有界并发、熔断、诊断；第三阶段增加按进程连接池预算与真实二进制故障演练。用户及历史等仍在网关；后续按实际需要研究服务发现和跨主机安全。
 6. V0.6：Prometheus 指标、链路追踪、容量与故障实验。
 7. 最终交付：[交互式学习实验室](docs/learning/learning-lab-plan.md)，结合真实源码、消息链路模拟、故障实验、自测及面试复习。
 
@@ -219,6 +222,8 @@ WebSocket 推送尚非可靠消息队列：活动会话从已提交的历史补�
 | [ADR 011：消息写命令](docs/decisions/0011-message-command-rpc.md) | 先拆进程而不拆消息事务 |
 | [V0.5 RPC 故障治理](docs/learning/v0.5-rpc-governance.md) | 并发上限、熔断/半开、迟到结果、服务诊断 |
 | [ADR 012：RPC 隔离与熔断](docs/decisions/0012-rpc-overload-and-circuit.md) | 双侧快速拒绝，不自动重试或回退 |
+| [V0.5 实际进程故障与连接池预算](docs/learning/v0.5-process-recovery-budget.md) | 真进程强杀、同地址恢复、SQL 等待与连接预算 |
+| [ADR 013：按进程分配连接预算](docs/decisions/0013-per-process-db-budget.md) | 独立配额、共享数据库限制和资源等待 |
 | [交互式学习实验室计划](docs/learning/learning-lab-plan.md) | 最终交付课程、故障模拟、自测与源码导航 |
 | [ADR 008：跨网关通知](docs/decisions/0008-redis-gateway-notices.md) | Pub/Sub 非持久与消息可用提示的设计取舍 |
 | [ADR 007：有界并行投递](docs/decisions/0007-bounded-mq-workers.md) | 并行度、确认关联与去重边界 |

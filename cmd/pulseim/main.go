@@ -127,12 +127,13 @@ func main() {
 	var store chat.Store
 	var pg *chat.PostgresStore
 	if dsn != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		open := chat.OpenPostgres
-		if queued {
-			open = chat.OpenPostgresWithOutbox
+		pool, err := chat.ParsePostgresPoolConfig(os.Getenv("PULSE_DB_MAX_OPEN_CONNS"), os.Getenv("PULSE_DB_MAX_IDLE_CONNS"))
+		if err != nil {
+			slog.Error("invalid PostgreSQL connection budget", "error", err)
+			os.Exit(1)
 		}
-		db, err := open(ctx, dsn)
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		db, err := chat.OpenPostgresConfigured(ctx, dsn, queued, pool)
 		cancel()
 		if err != nil {
 			slog.Error("postgres unavailable", "error", err)
@@ -141,7 +142,7 @@ func main() {
 		defer db.Close()
 		store = db
 		pg = db
-		slog.Info("using PostgreSQL")
+		slog.Info("using PostgreSQL", "db_max_open", pool.MaxOpen, "db_max_idle", pool.MaxIdle)
 	} else {
 		store = chat.NewMemoryStore()
 		slog.Warn("demo memory mode; data is lost on restart")

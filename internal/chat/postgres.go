@@ -23,20 +23,23 @@ type PostgresStore struct {
 }
 
 func OpenPostgres(ctx context.Context, dsn string) (*PostgresStore, error) {
-	return openPostgres(ctx, dsn, false)
+	return OpenPostgresConfigured(ctx, dsn, false, DefaultPostgresPoolConfig())
 }
 
 func OpenPostgresWithOutbox(ctx context.Context, dsn string) (*PostgresStore, error) {
-	return openPostgres(ctx, dsn, true)
+	return OpenPostgresConfigured(ctx, dsn, true, DefaultPostgresPoolConfig())
 }
 
-func openPostgres(ctx context.Context, dsn string, outbox bool) (*PostgresStore, error) {
+func OpenPostgresConfigured(ctx context.Context, dsn string, outbox bool, pool PostgresPoolConfig) (*PostgresStore, error) {
+	if err := pool.Validate(); err != nil {
+		return nil, err
+	}
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(20)
-	db.SetMaxIdleConns(5)
+	db.SetMaxOpenConns(pool.MaxOpen)
+	db.SetMaxIdleConns(pool.MaxIdle)
 	if err = db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, err

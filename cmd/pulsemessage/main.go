@@ -39,10 +39,14 @@ func run() error {
 	if dsn == "" {
 		return errors.New("message service requires DATABASE_URL with transactional outbox")
 	}
+	pool, err := chat.ParsePostgresPoolConfig(os.Getenv("PULSE_DB_MAX_OPEN_CONNS"), os.Getenv("PULSE_DB_MAX_IDLE_CONNS"))
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
-	store, err := chat.OpenPostgresWithOutbox(startup, dsn)
+	store, err := chat.OpenPostgresConfigured(startup, dsn, true, pool)
 	cancel()
 	if err != nil {
 		return errors.New("cannot initialize message service PostgreSQL")
@@ -74,7 +78,7 @@ func run() error {
 		case <-done:
 		}
 	}()
-	slog.Info("message RPC listening", "address", listener.Addr().String(), "max_in_flight", limit)
+	slog.Info("message RPC listening", "address", listener.Addr().String(), "max_in_flight", limit, "db_max_open", pool.MaxOpen, "db_max_idle", pool.MaxIdle)
 	if err := server.Serve(listener); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return errors.New("message RPC listener failed")
 	}
